@@ -35,10 +35,10 @@ impl ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(error: sqlx::Error) -> Self {
-        if let sqlx::Error::Database(db) = &error {
-            if db.constraint() == Some("bookings_no_overlap") {
-                return Self::slot_taken();
-            }
+        if let sqlx::Error::Database(db) = &error
+            && db.constraint() == Some("bookings_no_overlap")
+        {
+            return Self::slot_taken();
         }
         tracing::error!(%error, "database error");
         Self::new(

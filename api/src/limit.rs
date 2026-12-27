@@ -20,8 +20,11 @@ use crate::{
 
 const WINDOW: Duration = Duration::from_secs(15 * 60);
 
+/// (action, client) -> start of the window and attempts in it.
+type Hits = HashMap<(&'static str, String), (Instant, u32)>;
+
 #[derive(Default)]
-pub struct Limiter(Mutex<HashMap<(&'static str, String), (Instant, u32)>>);
+pub struct Limiter(Mutex<Hits>);
 
 impl Limiter {
     pub fn check(&self, action: &'static str, who: &str, max: u32) -> ApiResult<()> {

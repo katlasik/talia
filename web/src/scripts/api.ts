@@ -22,7 +22,7 @@ export async function request<T>(path: string, method = 'GET', body?: unknown): 
     throw new ApiError('Brak połączenia. Sprawdź internet i spróbuj ponownie.', 'offline', 0);
   }
   const text = await response.text();
-  let data: any = null;
+  let data: { message?: string; code?: string } | null = null;
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
