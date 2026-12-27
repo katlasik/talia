@@ -28,6 +28,17 @@ impl ApiError {
     pub fn slot_taken() -> Self {
         Self::new(StatusCode::CONFLICT, "slot_taken", "Ten termin jest już zajęty. Wybierz inny.")
     }
+    pub fn not_active() -> Self {
+        Self::new(StatusCode::CONFLICT, "not_active", "Ta wizyta już się odbyła lub jest odwołana.")
+    }
+    fn database(error: impl std::fmt::Display) -> Self {
+        tracing::error!(%error, "database error");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            "Coś nie działa po naszej stronie. Spróbuj za chwilę albo zadzwoń.",
+        )
+    }
     pub fn unauthorized(message: impl Into<String>) -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "unauthorized", message)
     }
@@ -40,12 +51,13 @@ impl From<sqlx::Error> for ApiError {
         {
             return Self::slot_taken();
         }
-        tracing::error!(%error, "database error");
-        Self::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
-            "Coś nie działa po naszej stronie. Spróbuj za chwilę albo zadzwoń.",
-        )
+        Self::database(error)
+    }
+}
+
+impl From<firestore::errors::FirestoreError> for ApiError {
+    fn from(error: firestore::errors::FirestoreError) -> Self {
+        Self::database(error)
     }
 }
 

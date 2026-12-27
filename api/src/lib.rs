@@ -6,6 +6,7 @@ pub mod holidays;
 pub mod limit;
 pub mod notify;
 pub mod slots;
+pub mod store;
 
 use std::{path::Path, sync::Arc};
 

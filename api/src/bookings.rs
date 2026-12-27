@@ -21,6 +21,7 @@ use crate::{
     limit::ClientIp,
     notify,
     slots::{Rules, Span, Window, day_slots},
+    store::timestamp,
 };
 
 const MAX_UPCOMING_PER_EMAIL: i64 = 5;
@@ -51,7 +52,7 @@ pub struct Service {
     online: bool,
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Booking {
     pub id: Uuid,
     pub manage_token: Uuid,
@@ -59,12 +60,21 @@ pub struct Booking {
     pub service_name: String,
     pub price_pln: i32,
     pub mode: String,
+    #[serde(with = "timestamp")]
     pub starts_at: DateTime<Utc>,
+    #[serde(with = "timestamp")]
     pub ends_at: DateTime<Utc>,
+    /// ends_at plus the break between visits
+    #[serde(with = "timestamp")]
+    pub blocked_until: DateTime<Utc>,
+    /// confirmed, cancelled
     pub status: String,
     pub cancelled_by: Option<String>,
     pub client_name: String,
     pub client_email: String,
+    /// Lowercase client_email, for counting one client's visits.
+    #[sqlx(default)]
+    pub email_key: String,
     pub client_phone: String,
     pub client_note: String,
     pub sms_reminder: bool,
