@@ -9,7 +9,7 @@ use chrono::{DateTime, Duration, Utc};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use talia_api::{
-    AppState, api,
+    AppState, api, app,
     bookings::Booking,
     config::{Config, Sms},
     store::{Notification, Store},
@@ -420,4 +420,24 @@ async fn overlapping_send_due_calls_send_once() {
     assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK));
     assert!(received.try_recv().is_ok());
     assert!(received.try_recv().is_err(), "sent twice");
+}
+
+/// Firebase Hosting serves the site in production, so it has to send the same headers as our own server.
+#[tokio::test]
+async fn hosting_headers_match_the_api() {
+    let hosting: Value = serde_json::from_str(include_str!("../../firebase.json")).unwrap();
+    let rules = hosting["hosting"]["headers"].as_array().unwrap();
+    let everywhere = rules.iter().find(|rule| rule["source"] == "**").unwrap()["headers"].as_array().unwrap();
+
+    let (_, state) = setup(|_| {}).await;
+    // Without a folder with the site, only the API is served.
+    let app = app(state, None);
+    let get = |uri: &str| app.clone().oneshot(Request::get(uri).body(Body::empty()).unwrap());
+    assert_eq!(get("/").await.unwrap().status(), StatusCode::NOT_FOUND);
+    let response = get("/api/health").await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    for name in ["Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy"] {
+        let hosted = everywhere.iter().find(|h| h["key"] == name).unwrap_or_else(|| panic!("no {name}"));
+        assert_eq!(hosted["value"], response.headers()[name].to_str().unwrap(), "{name}");
+    }
 }

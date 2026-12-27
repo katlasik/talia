@@ -6,3 +6,4 @@
 **/.astro
 web/src/paraglide
 web/project.inlang/cache
+gha-creds-*.json

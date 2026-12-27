@@ -31,11 +31,12 @@ async fn main() -> Result<()> {
         tokio::spawn(async move { notifier.run(store).await });
     }
 
-    let web_dir = PathBuf::from(env::var("WEB_DIR").unwrap_or_else(|_| "../web/dist".into()));
+    // Unset in development and on Cloud Run, where Astro and Firebase Hosting serve the site.
+    let web_dir = env::var_os("WEB_DIR").map(PathBuf::from);
     let address = env::var("LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(&address).await.with_context(|| format!("listening on {address}"))?;
     tracing::info!("listening on http://{address}");
-    axum::serve(listener, app(state, &web_dir).into_make_service_with_connect_info::<SocketAddr>())
+    axum::serve(listener, app(state, web_dir.as_deref()).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())

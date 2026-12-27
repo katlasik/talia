@@ -6,3 +6,4 @@ dist/
 web/src/paraglide/
 .DS_Store
 web/project.inlang/cache/
+gha-creds-*.json

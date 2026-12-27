@@ -67,17 +67,19 @@ pub fn api(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// API plus the built website, with security headers on everything.
-pub fn app(state: AppState, web_dir: &Path) -> Router {
-    let site = ServeDir::new(web_dir).not_found_service(ServeFile::new(web_dir.join("404.html")));
+/// API plus the built website if there is one, with security headers on everything.
+/// firebase.json repeats the headers for the site on Firebase Hosting.
+pub fn app(state: AppState, web_dir: Option<&Path>) -> Router {
+    let mut app = api(state);
+    if let Some(dir) = web_dir {
+        app = app.fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(dir.join("404.html"))));
+    }
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
-    api(state)
-        .fallback_service(site)
-        .layer(fixed(
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; \
+    app.layer(fixed(
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; \
              base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
-        ))
-        .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
-        .layer(fixed(header::REFERRER_POLICY, "strict-origin-when-cross-origin"))
+    ))
+    .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
+    .layer(fixed(header::REFERRER_POLICY, "strict-origin-when-cross-origin"))
 }
