@@ -55,6 +55,8 @@ pub struct Config {
     pub smtp: Option<Smtp>,
     pub sms: Option<Sms>,
     pub trust_proxy: bool,
+    /// Secret of the scheduler that calls /api/internal/send-due. Without it the API sends messages by itself.
+    pub worker_token: Option<String>,
 }
 
 fn opt(name: &str) -> Option<String> {
@@ -84,6 +86,12 @@ impl Config {
         let admin_password = opt("ADMIN_PASSWORD").context("ADMIN_PASSWORD is required")?;
         ensure!(admin_password.chars().count() >= 12, "ADMIN_PASSWORD must have at least 12 characters");
 
+        let worker_token = opt("WORKER_TOKEN");
+        ensure!(
+            worker_token.as_ref().is_none_or(|t| t.chars().count() >= 32),
+            "WORKER_TOKEN must have at least 32 characters"
+        );
+
         let smtp = match opt("SMTP_URL") {
             Some(url) => Some(Smtp { url, from: opt("MAIL_FROM").context("MAIL_FROM is required with SMTP_URL")? }),
             None => None,
@@ -112,6 +120,7 @@ impl Config {
             smtp,
             sms,
             trust_proxy: parsed("TRUST_PROXY", false)?,
+            worker_token,
         })
     }
 }

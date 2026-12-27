@@ -24,11 +24,17 @@ use crate::{
     store::TimeOff,
 };
 
-const COOKIE: &str = "talia_session";
+/// Firebase Hosting drops every cookie with another name.
+const COOKIE: &str = "__session";
 const SESSION_HOURS: i64 = 12;
 
 fn hash(value: &str) -> Vec<u8> {
     Sha256::digest(value.as_bytes()).to_vec()
+}
+
+/// Takes the same time wherever the first difference is.
+pub fn same_secret(given: &str, expected: &str) -> bool {
+    hash(given).ct_eq(&hash(expected)).into()
 }
 
 fn session_token(headers: &HeaderMap) -> Option<&str> {
@@ -70,8 +76,7 @@ pub async fn login(
     Json(input): Json<Login>,
 ) -> ApiResult<impl IntoResponse> {
     state.limiter.check("login", &ip, 10)?;
-    let matches: bool = hash(&input.password).ct_eq(&hash(&state.cfg.admin_password)).into();
-    if !matches {
+    if !same_secret(&input.password, &state.cfg.admin_password) {
         return Err(ApiError::unauthorized("Nieprawidłowe hasło."));
     }
     // Two v4 UUIDs: 244 random bits from the operating system.

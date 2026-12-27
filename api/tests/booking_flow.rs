@@ -36,6 +36,7 @@ async fn setup(tweak: impl FnOnce(&mut Config)) -> (Router, AppState) {
         smtp: None,
         sms: None,
         trust_proxy: false,
+        worker_token: None,
     };
     tweak(&mut cfg);
     assert!(std::env::var("FIRESTORE_EMULATOR_HOST").is_ok(), "set FIRESTORE_EMULATOR_HOST (see `make test`)");
@@ -107,6 +108,8 @@ async fn login(app: &Router) -> String {
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    // Firebase Hosting passes on only a cookie with exactly this name.
+    assert!(cookie.starts_with("__session="), "{cookie}");
     assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
     cookie.split(';').next().unwrap().to_owned()
 }
@@ -360,4 +363,61 @@ async fn failed_sms_is_retried_later() {
     state.store.finish(&last_try).await.unwrap();
     state.notifier.send_next(&state.store).await.unwrap();
     assert_eq!(sms(&state, id).await.status, "failed");
+}
+
+const WORKER_TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+async fn send_due(app: &Router, authorization: Option<&str>) -> (StatusCode, Value) {
+    let mut request = Request::post("/api/internal/send-due");
+    if let Some(value) = authorization {
+        request = request.header(header::AUTHORIZATION, value);
+    }
+    let response = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// Same data, with the scheduler's secret set.
+fn with_worker(state: &AppState) -> (Router, String) {
+    let cfg = Config { worker_token: Some(WORKER_TOKEN.into()), ..(*state.cfg).clone() };
+    (api(AppState::new(state.store.clone(), cfg).unwrap()), format!("Bearer {WORKER_TOKEN}"))
+}
+
+#[tokio::test]
+async fn send_due_requires_the_secret() {
+    let (state, id, _received) = booked_with_sms_due(json!({ "count": 1, "list": [{ "error": null }] })).await;
+    let (app, _) = with_worker(&state);
+    let short = format!("Bearer {}", &WORKER_TOKEN[1..]);
+    for wrong in [None, Some("Bearer "), Some(short.as_str()), Some(WORKER_TOKEN)] {
+        assert_eq!(send_due(&app, wrong).await.0, StatusCode::UNAUTHORIZED, "{wrong:?}");
+    }
+    assert_eq!(sms(&state, id).await.status, "pending");
+    // Without a configured secret the address does not exist, whatever is sent.
+    assert_eq!(send_due(&api(state), Some("Bearer ")).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn send_due_sends_everything_due() {
+    let reply = json!({ "count": 1, "list": [{ "id": "1", "error": null }] });
+    let (state, id, _received) = booked_with_sms_due(reply).await;
+    let first = sms(&state, id).await;
+    for _ in 0..2 {
+        state.store.finish(&Notification { id: Uuid::new_v4(), ..first.clone() }).await.unwrap();
+    }
+    let (app, secret) = with_worker(&state);
+    assert_eq!(send_due(&app, Some(&secret)).await, (StatusCode::OK, json!({ "processed": 3 })));
+    assert!(state.store.messages(id).await.unwrap().iter().all(|m| m.status == "sent"));
+    assert_eq!(send_due(&app, Some(&secret)).await, (StatusCode::OK, json!({ "processed": 0 })));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_send_due_calls_send_once() {
+    let reply = json!({ "count": 1, "list": [{ "id": "1", "error": null }] });
+    let (state, _, mut received) = booked_with_sms_due(reply).await;
+    let (app, secret) = with_worker(&state);
+    let (a, b) = tokio::join!(send_due(&app, Some(&secret)), send_due(&app, Some(&secret)));
+    assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK));
+    assert!(received.try_recv().is_ok());
+    assert!(received.try_recv().is_err(), "sent twice");
 }

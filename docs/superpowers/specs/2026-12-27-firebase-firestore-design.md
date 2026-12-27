@@ -92,6 +92,14 @@ Confirmations go out within about a minute instead of about 10 seconds.
   headers could be forged, so the limit is best effort and the panel password must be long and random.
 - **Rate limits** live in memory: one instance at most, and they reset when it restarts.
 
+## Text and translations (added at the owner's request)
+
+- All text people see lives in `content/text/`: `web/pl.json` for the site and panel, `api/pl.yml` for error messages,
+  e-mails and SMS. Changing wording means editing these files and deploying; no code changes.
+- The site uses Paraglide JS and the API uses `rust-i18n`. Both compile the text in, so a missing text fails the checks.
+- Polish is the only language. Adding one later means a second file in each folder, plus choosing a language in the
+  address and in messages, which is not built now.
+
 ## Local development and tests
 
 - The Firestore emulator replaces Postgres in `docker-compose.yml`.

@@ -1,19 +1,30 @@
 //! Outbox of e-mails and text messages, and the worker that sends them.
 
-use std::{sync::Arc, time::Duration as StdDuration};
+use std::{
+    sync::Arc,
+    time::{Duration as StdDuration, Instant},
+};
 
 use anyhow::{Context, Result, bail};
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode, header},
+};
 use chrono::{DateTime, Datelike, Duration, Utc};
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
     message::{Mailbox, header::ContentType},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
+    AppState,
+    admin::same_secret,
     bookings::{Booking, By},
     config::Config,
+    error::{ApiError, ApiResult},
     store::{Notification, Store},
 };
 
@@ -21,6 +32,8 @@ use crate::{
 const EMAIL_REMINDER_HOURS: i64 = 48;
 const SMS_REMINDER_HOURS: i64 = 24;
 const MAX_ATTEMPTS: i32 = 6;
+/// One delivery can take 20 seconds and the scheduler waits 60 for an answer, so no new one starts after this.
+const SEND_DUE_LIMIT: StdDuration = StdDuration::from_secs(30);
 
 const WEEKDAYS: [&str; 7] = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
 const MONTHS: [&str; 12] = [
@@ -217,6 +230,33 @@ impl Notifier {
             tokio::time::sleep(StdDuration::from_secs(10)).await;
         }
     }
+}
+
+/// Called every minute by Cloud Scheduler.
+pub async fn send_due(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let Some(expected) = &state.cfg.worker_token else { return Err(ApiError::not_found("Nie ma takiego adresu.")) };
+    let given =
+        headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
+    if !given.is_some_and(|given| same_secret(given, expected)) {
+        return Err(ApiError::unauthorized("Brak dostępu."));
+    }
+    let started = Instant::now();
+    let mut processed = 0;
+    while started.elapsed() < SEND_DUE_LIMIT {
+        match state.notifier.send_next(&state.store).await {
+            Ok(true) => processed += 1,
+            Ok(false) => break,
+            Err(error) => {
+                tracing::error!(%error, "sending due messages");
+                return Err(ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    "Nie udało się wysłać wiadomości.",
+                ));
+            }
+        }
+    }
+    Ok(Json(json!({ "processed": processed })))
 }
 
 fn long_date(cfg: &Config, at: DateTime<Utc>) -> String {

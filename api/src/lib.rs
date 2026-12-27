@@ -49,6 +49,7 @@ pub fn api(state: AppState) -> Router {
         .route("/api/visits/{token}/reschedule", post(bookings::reschedule))
         .route("/api/visits/{token}/wizyta.ics", get(bookings::calendar_file))
         .route("/api/contact", post(bookings::contact))
+        .route("/api/internal/send-due", post(notify::send_due))
         .route("/api/admin/login", post(admin::login))
         .route("/api/admin/logout", post(admin::logout))
         .route("/api/admin/bookings", get(admin::list_bookings).post(admin::create))

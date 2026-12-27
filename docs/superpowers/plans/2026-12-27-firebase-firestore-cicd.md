@@ -236,3 +236,20 @@ pub fn reminder_messages(booking: &Booking) -> Vec<Notification>;
 - [ ] **Step 3:** Confirm `firebase-tools` accepts the federated credentials. This is not confirmed by the docs we found; if it fails, call the Hosting and Rules REST APIs with an access token from the auth step instead of storing a key.
 - [ ] **Step 4:** On the test site: log in to the panel, book with made-up data, and check that the scheduler marks the message `skipped` (no SMTP there). Fire 8 simultaneous bookings for one slot; expected: 1 success.
 - [ ] **Step 5:** Find which header carries the visitor's IP by temporarily logging header names and values for one request of our own. Fix `ClientIp` in `limit.rs` with a test using the observed format, then remove the logging.
+
+### Task 10: Translation files for all text (added by the owner; done after Task 5)
+
+**Files:**
+- Create: `content/text/web/pl.json`, `content/text/api/pl.yml`, `web/project.inlang/settings.json`
+- Modify: `web/astro.config.mjs`, `web/package.json`, `web/eslint.config.js`, `.gitignore`, all pages, layout and scripts in `web/src`, `api/Cargo.toml`, `api/src/{lib,bookings,admin,notify,error,limit}.rs`
+
+**Interfaces:**
+- Produces: `m.<key>()` in the site (Paraglide JS, typed messages compiled at build time) and `t!("<key>", name = value)` in the API (`rust-i18n`, compiled in).
+- Polish is the only and base language. Services, practice details and gallery captions stay in `content/*.json`.
+
+- [ ] **Step 1:** Save the built site's HTML as a reference before changing anything.
+- [ ] **Step 2:** Move every visible text of the site and panel, `aria-label`s included, to `web/pl.json`, with keys grouped by page. Weekday and month names come from `Intl`.
+- [ ] **Step 3:** Compare the new HTML with the reference; expected: the same text on every page.
+- [ ] **Step 4:** Move API error messages, e-mails and SMS texts to `api/pl.yml`. Write tests first that pin the full text of one client e-mail, one practice e-mail and the SMS.
+- [ ] **Step 5:** Checks that fail the build: a key used but missing (typed in the site; a test for the API) and Polish letters left in `web/src` or `api/src` outside tests and comments.
+- [ ] **Step 6:** Run `make lint` and `make test`; expected: PASS. Commit `feat: keep all text in translation files`.

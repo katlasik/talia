@@ -25,8 +25,11 @@ async fn main() -> Result<()> {
     let store = Store::connect(&project).await.context("connecting to Firestore")?;
 
     let state = AppState::new(store.clone(), cfg)?;
-    let notifier = state.notifier.clone();
-    tokio::spawn(async move { notifier.run(store).await });
+    // On Cloud Run nothing runs between requests, so Cloud Scheduler asks for messages to be sent instead.
+    if state.cfg.worker_token.is_none() {
+        let notifier = state.notifier.clone();
+        tokio::spawn(async move { notifier.run(store).await });
+    }
 
     let web_dir = PathBuf::from(env::var("WEB_DIR").unwrap_or_else(|_| "../web/dist".into()));
     let address = env::var("LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
