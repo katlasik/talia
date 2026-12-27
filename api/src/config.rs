@@ -16,7 +16,7 @@ pub struct Site {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct ServiceSeed {
+pub struct Service {
     pub slug: String,
     pub name: String,
     pub duration_min: i32,
@@ -41,7 +41,7 @@ pub struct Sms {
 #[derive(Clone)]
 pub struct Config {
     pub site: Site,
-    pub services: Vec<ServiceSeed>,
+    pub services: Vec<Service>,
     pub public_url: String,
     pub tz: Tz,
     pub buffer: Duration,
@@ -72,7 +72,7 @@ where
 }
 
 impl Config {
-    pub fn content() -> Result<(Site, Vec<ServiceSeed>)> {
+    pub fn content() -> Result<(Site, Vec<Service>)> {
         Ok((
             serde_json::from_str(include_str!("../../content/site.json")).context("content/site.json")?,
             serde_json::from_str(include_str!("../../content/services.json")).context("content/services.json")?,

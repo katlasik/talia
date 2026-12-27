@@ -1,15 +1,19 @@
 //! All Firestore access. Nothing else reads or writes the database.
 //!
-//! Every change to a booking's time or status goes through `save_booking`, which also updates the single
+//! Every change to a booking's time or status goes through `Tx::save_booking`, which also updates the single
 //! `state/calendar` document in the same transaction. That document is what makes double booking impossible:
 //! simultaneous changes conflict on it, so one of them runs again and sees the other.
 
-use std::time::{Duration as StdDuration, SystemTime};
+use std::{
+    future::Future,
+    time::{Duration as StdDuration, SystemTime},
+};
 
 use chrono::{DateTime, Duration, NaiveTime, Utc};
 use firestore::{
     FirestoreConsistencySelector, FirestoreDb, FirestoreDbOptions, FirestoreResult, FirestoreTimestamp,
-    FirestoreTransaction, FirestoreTransactionMode, FirestoreTransactionOptions, errors::FirestoreError, path,
+    FirestoreTransaction, FirestoreTransactionData, FirestoreTransactionMode, FirestoreTransactionOptions,
+    errors::FirestoreError, path,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
@@ -153,6 +157,42 @@ fn can_retry(error: &FirestoreError) -> bool {
     matches!(error, FirestoreError::DatabaseError(e) if e.retry_possible)
 }
 
+/// An open transaction: `db` reads inside it, writes wait in `data` until the commit.
+struct Tx {
+    db: FirestoreDb,
+    data: FirestoreTransactionData,
+}
+
+impl Tx {
+    fn put<T: Serialize + DeserializeOwned + Sync + Send>(
+        &mut self,
+        collection: &str,
+        id: &str,
+        value: &T,
+    ) -> FirestoreResult<()> {
+        let update = self.db.fluent().update().in_col(collection).document_id(id).object(value);
+        update.add_to_transaction(&mut self.data)?;
+        Ok(())
+    }
+
+    fn delete(&mut self, collection: &str, id: &str) -> FirestoreResult<()> {
+        self.db.fluent().delete().from(collection).document_id(id).add_to_transaction(&mut self.data)?;
+        Ok(())
+    }
+
+    /// The only place that writes a booking's time or status.
+    async fn save_booking(&mut self, booking: &Booking, messages: &[Notification]) -> Result<(), Stop> {
+        let mut calendar = calendar(&self.db).await?;
+        reserve(&mut calendar.visits, booking, Utc::now())?;
+        self.put(STATE, CALENDAR, &calendar)?;
+        self.put(BOOKINGS, &booking.id.to_string(), booking)?;
+        for message in messages {
+            self.put(NOTIFICATIONS, &message.id.to_string(), message)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub struct Store {
     db: FirestoreDb,
@@ -166,24 +206,24 @@ impl Store {
     }
 
     /// Runs `work` and commits its writes, starting over when another change got in the way.
-    async fn transaction<T>(
-        &self,
-        work: impl AsyncFn(&FirestoreDb, &mut FirestoreTransaction<'_>) -> Result<T, Stop>,
-    ) -> ApiResult<T> {
+    async fn transaction<T, W>(&self, work: impl Fn(Tx) -> W) -> ApiResult<T>
+    where
+        W: Future<Output = Result<(T, Tx), Stop>>,
+    {
         let mut options = FirestoreTransactionOptions::new();
         let mut attempt = 1;
         loop {
-            let mut tx = self.db.begin_transaction_with_options(options).await?;
-            let id = tx.transaction_id().clone();
+            let data = self.db.begin_transaction_with_options(options).await?.into_data();
+            let id = data.transaction_id().clone();
             let reads = self.db.clone_with_consistency_selector(FirestoreConsistencySelector::Transaction(id.clone()));
-            let error = match work(&reads, &mut tx).await {
-                Ok(value) => match tx.commit().await {
+            let error = match work(Tx { db: reads, data: data.clone() }).await {
+                Ok((value, tx)) => match FirestoreTransaction::from_data(&self.db, tx.data).commit().await {
                     Ok(_) => return Ok(value),
                     Err(error) => error,
                 },
                 Err(stop) => {
                     // Releases the locks at once; if it fails, they expire on their own.
-                    if let Err(error) = tx.rollback().await {
+                    if let Err(error) = FirestoreTransaction::from_data(&self.db, data).rollback().await {
                         tracing::debug!(%error, "rollback");
                     }
                     match stop {
@@ -218,7 +258,12 @@ impl Store {
 
     /// Saves a new visit with its messages. Refuses one that overlaps another.
     pub async fn create_booking(&self, booking: &Booking, messages: Vec<Notification>) -> ApiResult<()> {
-        self.transaction(async |db, tx| save_booking(db, tx, booking, &messages).await).await
+        let messages = &messages;
+        self.transaction(|mut tx| async move {
+            tx.save_booking(booking, messages).await?;
+            Ok(((), tx))
+        })
+        .await
     }
 
     /// Changes a visit. `change` gets its current state and returns the new one with its messages; it may run more
@@ -227,14 +272,15 @@ impl Store {
     where
         F: Fn(Booking) -> ApiResult<(Booking, Vec<Notification>)> + Send + Sync,
     {
-        self.transaction(async |db, tx| {
-            let current = get(db, BOOKINGS, &id.to_string()).await?.ok_or_else(ApiError::not_active)?;
+        let change = &change;
+        self.transaction(|mut tx| async move {
+            let current = get(&tx.db, BOOKINGS, &id.to_string()).await?.ok_or_else(ApiError::not_active)?;
             let (booking, new_messages) = change(current)?;
-            for old in messages(db, id).await?.iter().filter(|m| m.status == "pending") {
-                db.fluent().delete().from(NOTIFICATIONS).document_id(old.id.to_string()).add_to_transaction(tx)?;
+            for old in messages(&tx.db, id).await?.iter().filter(|m| m.status == "pending") {
+                tx.delete(NOTIFICATIONS, &old.id.to_string())?;
             }
-            save_booking(db, tx, &booking, &new_messages).await?;
-            Ok(booking)
+            tx.save_booking(&booking, &new_messages).await?;
+            Ok((booking, tx))
         })
         .await
     }
@@ -315,19 +361,22 @@ impl Store {
     }
 
     pub async fn add_time_off(&self, entry: TimeOff) -> ApiResult<()> {
-        self.transaction(async |db, tx| {
-            let mut list = time_off(db).await?;
+        let entry = &entry;
+        self.transaction(|mut tx| async move {
+            let mut list = time_off(&tx.db).await?;
             list.entries.push(entry.clone());
-            Ok(put(db, tx, STATE, TIME_OFF, &list)?)
+            tx.put(STATE, TIME_OFF, &list)?;
+            Ok(((), tx))
         })
         .await
     }
 
     pub async fn delete_time_off(&self, id: Uuid) -> ApiResult<()> {
-        self.transaction(async |db, tx| {
-            let mut list = time_off(db).await?;
+        self.transaction(|mut tx| async move {
+            let mut list = time_off(&tx.db).await?;
             list.entries.retain(|e| e.id != id);
-            Ok(put(db, tx, STATE, TIME_OFF, &list)?)
+            tx.put(STATE, TIME_OFF, &list)?;
+            Ok(((), tx))
         })
         .await
     }
@@ -379,19 +428,21 @@ impl Store {
             .query()
             .await?;
         for candidate in candidates {
-            let id = candidate.id.to_string();
+            let id = &candidate.id.to_string();
             let claimed = self
-                .transaction(async |db, tx| {
+                .transaction(|mut tx| async move {
                     let now = Utc::now();
-                    let Some(mut message) = get::<Notification>(db, NOTIFICATIONS, &id).await? else { return Ok(None) };
+                    let Some(mut message) = get::<Notification>(&tx.db, NOTIFICATIONS, id).await? else {
+                        return Ok((None, tx));
+                    };
                     if !["pending", "sending"].contains(&message.status.as_str()) || message.send_at > now {
-                        return Ok(None);
+                        return Ok((None, tx));
                     }
                     message.status = "sending".into();
                     message.attempts += 1;
                     message.send_at = now + Duration::minutes(LEASE_MINUTES);
-                    put(db, tx, NOTIFICATIONS, &id, &message)?;
-                    Ok(Some(message))
+                    tx.put(NOTIFICATIONS, id, &message)?;
+                    Ok((Some(message), tx))
                 })
                 .await?;
             if claimed.is_some() {
@@ -467,17 +518,6 @@ async fn get<T: DeserializeOwned + Send>(db: &FirestoreDb, collection: &str, id:
     db.fluent().select().by_id_in(collection).obj().one(id).await
 }
 
-fn put<T: Serialize + DeserializeOwned + Sync + Send>(
-    db: &FirestoreDb,
-    tx: &mut FirestoreTransaction<'_>,
-    collection: &str,
-    id: &str,
-    value: &T,
-) -> FirestoreResult<()> {
-    db.fluent().update().in_col(collection).document_id(id).object(value).add_to_transaction(tx)?;
-    Ok(())
-}
-
 async fn calendar(db: &FirestoreDb) -> FirestoreResult<Calendar> {
     Ok(get(db, STATE, CALENDAR).await?.unwrap_or_default())
 }
@@ -490,23 +530,6 @@ async fn messages(db: &FirestoreDb, booking_id: Uuid) -> FirestoreResult<Vec<Not
         .obj()
         .query()
         .await
-}
-
-/// The only place that writes a booking's time or status.
-async fn save_booking(
-    db: &FirestoreDb,
-    tx: &mut FirestoreTransaction<'_>,
-    booking: &Booking,
-    messages: &[Notification],
-) -> Result<(), Stop> {
-    let mut calendar = calendar(db).await?;
-    reserve(&mut calendar.visits, booking, Utc::now())?;
-    put(db, tx, STATE, CALENDAR, &calendar)?;
-    put(db, tx, BOOKINGS, &booking.id.to_string(), booking)?;
-    for message in messages {
-        put(db, tx, NOTIFICATIONS, &message.id.to_string(), message)?;
-    }
-    Ok(())
 }
 
 /// Replaces the booking's entry and drops finished visits, so the document stays small.

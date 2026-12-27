@@ -82,7 +82,7 @@ import services from '../../../content/services.json';
     message_failed: boolean;
   }
   interface Hours { weekday: number; start_time: string; end_time: string; mode: Mode | 'any' }
-  interface TimeOff { id: number; starts_at: string; ends_at: string; note: string }
+  interface TimeOff { id: string; starts_at: string; ends_at: string; note: string }
 
   const WEEKDAYS = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
   const MODES = { any: 'gabinet i online', onsite: 'tylko gabinet', online: 'tylko online' };

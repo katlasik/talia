@@ -31,33 +31,27 @@ impl ApiError {
     pub fn not_active() -> Self {
         Self::new(StatusCode::CONFLICT, "not_active", "Ta wizyta już się odbyła lub jest odwołana.")
     }
-    fn database(error: impl std::fmt::Display) -> Self {
+    pub fn unauthorized(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, "unauthorized", message)
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+impl From<firestore::errors::FirestoreError> for ApiError {
+    fn from(error: firestore::errors::FirestoreError) -> Self {
         tracing::error!(%error, "database error");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
             "Coś nie działa po naszej stronie. Spróbuj za chwilę albo zadzwoń.",
         )
-    }
-    pub fn unauthorized(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "unauthorized", message)
-    }
-}
-
-impl From<sqlx::Error> for ApiError {
-    fn from(error: sqlx::Error) -> Self {
-        if let sqlx::Error::Database(db) = &error
-            && db.constraint() == Some("bookings_no_overlap")
-        {
-            return Self::slot_taken();
-        }
-        Self::database(error)
-    }
-}
-
-impl From<firestore::errors::FirestoreError> for ApiError {
-    fn from(error: firestore::errors::FirestoreError) -> Self {
-        Self::database(error)
     }
 }
 

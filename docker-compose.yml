@@ -1,18 +1,5 @@
-# `docker compose up -d db mailpit` for development, `docker compose up --build` for everything.
+# `make services` for development, `docker compose up --build` for everything.
 services:
-  db:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: talia
-      POSTGRES_PASSWORD: talia
-      POSTGRES_DB: talia
-    ports: ["127.0.0.1:5440:5432"]
-    volumes: ["db:/var/lib/postgresql/data"]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U talia"]
-      interval: 3s
-      retries: 20
-
   # Keeps data in memory only: it is empty again after a restart.
   firestore:
     image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
@@ -31,9 +18,10 @@ services:
   app:
     build: .
     depends_on:
-      db: { condition: service_healthy }
+      firestore: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgres://talia:talia@db/talia
+      GCP_PROJECT_ID: talia-local
+      FIRESTORE_EMULATOR_HOST: firestore:8080
       LISTEN: 0.0.0.0:8080
       PUBLIC_URL: http://localhost:8080
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-zmien-to-haslo}
@@ -43,6 +31,3 @@ services:
       SMSAPI_TOKEN: ${SMSAPI_TOKEN:-}
       SMSAPI_SENDER: ${SMSAPI_SENDER:-}
     ports: ["127.0.0.1:8080:8080"]
-
-volumes:
-  db:

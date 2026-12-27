@@ -6,16 +6,15 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::{DateTime, Days, Duration, NaiveDate, NaiveTime, SecondsFormat, Utc};
+use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
 use lettre::Address;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
     AppState,
-    config::Config,
+    config::{Config, Service},
     error::{ApiError, ApiResult},
     holidays::is_holiday,
     limit::ClientIp,
@@ -24,7 +23,7 @@ use crate::{
     store::timestamp,
 };
 
-const MAX_UPCOMING_PER_EMAIL: i64 = 5;
+const MAX_UPCOMING_PER_EMAIL: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,17 +41,7 @@ impl Mode {
     }
 }
 
-#[derive(sqlx::FromRow)]
-pub struct Service {
-    slug: String,
-    name: String,
-    duration_min: i32,
-    price_pln: i32,
-    onsite: bool,
-    online: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Booking {
     pub id: Uuid,
     pub manage_token: Uuid,
@@ -73,7 +62,6 @@ pub struct Booking {
     pub client_name: String,
     pub client_email: String,
     /// Lowercase client_email, for counting one client's visits.
-    #[sqlx(default)]
     pub email_key: String,
     pub client_phone: String,
     pub client_note: String,
@@ -86,12 +74,9 @@ pub fn local_time(cfg: &Config, at: DateTime<Utc>) -> String {
     at.with_timezone(&cfg.tz).to_rfc3339_opts(SecondsFormat::Secs, false)
 }
 
-pub async fn find_service(pool: &PgPool, slug: &str, mode: Mode) -> ApiResult<Service> {
-    let service: Service = sqlx::query_as("SELECT * FROM services WHERE slug = $1 AND active")
-        .bind(slug)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Nie ma takiej usługi."))?;
+pub fn find_service<'a>(cfg: &'a Config, slug: &str, mode: Mode) -> ApiResult<&'a Service> {
+    let service =
+        cfg.services.iter().find(|s| s.slug == slug).ok_or_else(|| ApiError::not_found("Nie ma takiej usługi."))?;
     let offered = match mode {
         Mode::Onsite => service.onsite,
         Mode::Online => service.online,
@@ -126,30 +111,11 @@ async fn open_days(
         return Ok(vec![]);
     }
 
-    let windows: Vec<(i16, NaiveTime, NaiveTime)> =
-        sqlx::query_as("SELECT weekday, start_time, end_time FROM availability_rules WHERE mode IN ('any', $1)")
-            .bind(mode.as_str())
-            .fetch_all(&state.pool)
-            .await?;
-
-    // One spare day on each side makes the time zone offset irrelevant here.
-    let range_from = (from - Days::new(1)).and_time(NaiveTime::MIN).and_utc();
-    let range_to = (to + Days::new(2)).and_time(NaiveTime::MIN).and_utc();
-    let booked: Vec<Span> = sqlx::query_as(
-        "SELECT starts_at, blocked_until FROM bookings
-          WHERE status = 'confirmed' AND id IS DISTINCT FROM $3 AND starts_at < $2 AND blocked_until > $1",
-    )
-    .bind(range_from)
-    .bind(range_to)
-    .bind(moving)
-    .fetch_all(&state.pool)
-    .await?;
-    let closed: Vec<Span> =
-        sqlx::query_as("SELECT starts_at, ends_at FROM time_off WHERE starts_at < $2 AND ends_at > $1")
-            .bind(range_from)
-            .bind(range_to)
-            .fetch_all(&state.pool)
-            .await?;
+    let (hours, calendar, time_off) =
+        tokio::try_join!(state.store.hours(), state.store.calendar(), state.store.time_off())?;
+    let booked: Vec<Span> =
+        calendar.iter().filter(|v| Some(v.booking_id) != moving).map(|v| (v.starts_at, v.blocked_until)).collect();
+    let closed: Vec<Span> = time_off.iter().map(|t| (t.starts_at, t.ends_at)).collect();
 
     let rules = Rules {
         tz: cfg.tz,
@@ -166,8 +132,11 @@ async fn open_days(
         .map(|day| {
             use chrono::Datelike;
             let weekday = day.weekday().number_from_monday() as i16;
-            let today: Vec<Window> =
-                windows.iter().filter(|(w, ..)| *w == weekday).map(|&(_, start, end)| Window { start, end }).collect();
+            let today: Vec<Window> = hours
+                .iter()
+                .filter(|h| h.weekday == weekday && (h.mode == "any" || h.mode == mode.as_str()))
+                .map(|h| Window { start: h.start_time, end: h.end_time })
+                .collect();
             let slots = day_slots(day, &today, &rules);
             let text = |list: Vec<DateTime<chrono_tz::Tz>>| {
                 list.iter().map(|s| s.to_rfc3339_opts(SecondsFormat::Secs, false)).collect()
@@ -205,10 +174,10 @@ pub async fn availability(
 ) -> ApiResult<Json<Value>> {
     let (duration, moving) = match query.moving {
         Some(token) => {
-            let booking = by_token(&state.pool, token).await?;
+            let booking = by_token(&state, token).await?;
             ((booking.ends_at - booking.starts_at).num_minutes() as i32, Some(booking.id))
         }
-        None => (find_service(&state.pool, &query.service, query.mode).await?.duration_min, None),
+        None => (find_service(&state.cfg, &query.service, query.mode)?.duration_min, None),
     };
     let today = Utc::now().with_timezone(&state.cfg.tz).date_naive();
     let last = today + Duration::days(state.cfg.horizon_days);
@@ -293,14 +262,8 @@ pub async fn create(
         return Err(ApiError::invalid("Potwierdź zapoznanie się z polityką prywatności."));
     }
 
-    let service = find_service(&state.pool, &input.service, input.mode).await?;
-    let upcoming: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM bookings
-          WHERE lower(client_email) = lower($1) AND status = 'confirmed' AND starts_at > now()",
-    )
-    .bind(&email)
-    .fetch_one(&state.pool)
-    .await?;
+    let service = find_service(&state.cfg, &input.service, input.mode)?;
+    let upcoming = state.store.upcoming_for_email(&email).await?;
     if upcoming >= MAX_UPCOMING_PER_EMAIL {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -311,7 +274,7 @@ pub async fn create(
     ensure_open(&state, service.duration_min, input.mode, input.starts_at, None).await?;
 
     let client = Client { name, email, phone, note: note.to_owned(), sms_reminder: input.sms_reminder };
-    let booking = insert_booking(&state, &service, input.mode, input.starts_at, client, By::Client).await?;
+    let booking = insert_booking(&state, service, input.mode, input.starts_at, client, By::Client).await?;
     Ok((StatusCode::CREATED, Json(json!({ "token": booking.manage_token }))))
 }
 
@@ -331,7 +294,7 @@ pub struct Client {
     pub sms_reminder: bool,
 }
 
-/// Saves a visit with its messages. The database refuses one that overlaps another.
+/// Saves a visit with its messages. The store refuses one that overlaps another.
 pub async fn insert_booking(
     state: &AppState,
     service: &Service,
@@ -344,37 +307,36 @@ pub async fn insert_booking(
     let meeting_url =
         (mode == Mode::Online).then(|| format!("{}{}", state.cfg.meeting_base_url, Uuid::new_v4().simple()));
 
-    let mut tx = state.pool.begin().await?;
-    let booking: Booking = sqlx::query_as(
-        "INSERT INTO bookings (service_slug, service_name, price_pln, mode, starts_at, ends_at, blocked_until,
-                               client_name, client_email, client_phone, client_note, sms_reminder, meeting_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *",
-    )
-    .bind(&service.slug)
-    .bind(&service.name)
-    .bind(service.price_pln)
-    .bind(mode.as_str())
-    .bind(starts_at)
-    .bind(ends_at)
-    .bind(ends_at + state.cfg.buffer)
-    .bind(client.name)
-    .bind(client.email)
-    .bind(client.phone)
-    .bind(client.note)
-    .bind(client.sms_reminder)
-    .bind(meeting_url)
-    .fetch_one(&mut *tx)
-    .await?;
-    notify::enqueue_change(&mut tx, &booking, "confirmed", by).await?;
-    notify::enqueue_reminders(&mut tx, &booking).await?;
-    tx.commit().await?;
+    let booking = Booking {
+        id: Uuid::new_v4(),
+        manage_token: Uuid::new_v4(),
+        service_slug: service.slug.clone(),
+        service_name: service.name.clone(),
+        price_pln: service.price_pln,
+        mode: mode.as_str().into(),
+        starts_at,
+        ends_at,
+        blocked_until: ends_at + state.cfg.buffer,
+        status: "confirmed".into(),
+        cancelled_by: None,
+        email_key: client.email.to_lowercase(),
+        client_name: client.name,
+        client_email: client.email,
+        client_phone: client.phone,
+        client_note: client.note,
+        sms_reminder: client.sms_reminder,
+        meeting_url,
+    };
+    let mut messages = notify::change_messages(&booking, "confirmed", by);
+    messages.extend(notify::reminder_messages(&booking));
+    state.store.create_booking(&booking, messages).await?;
     Ok(booking)
 }
 
-async fn by_token(pool: &PgPool, token: Uuid) -> ApiResult<Booking> {
-    sqlx::query_as("SELECT * FROM bookings WHERE manage_token = $1")
-        .bind(token)
-        .fetch_optional(pool)
+async fn by_token(state: &AppState, token: Uuid) -> ApiResult<Booking> {
+    state
+        .store
+        .booking_by_token(token)
         .await?
         .ok_or_else(|| ApiError::not_found("Nie znaleźliśmy tej wizyty. Sprawdź, czy link jest pełny."))
 }
@@ -412,31 +374,27 @@ fn ensure_changeable(cfg: &Config, booking: &Booking) -> ApiResult<()> {
 }
 
 pub async fn visit(State(state): State<AppState>, Path(token): Path<Uuid>) -> ApiResult<Json<Value>> {
-    Ok(Json(visit_json(&state.cfg, &by_token(&state.pool, token).await?)))
+    Ok(Json(visit_json(&state.cfg, &by_token(&state, token).await?)))
 }
 
 pub async fn cancel(State(state): State<AppState>, Path(token): Path<Uuid>) -> ApiResult<Json<Value>> {
-    let booking = by_token(&state.pool, token).await?;
+    let booking = by_token(&state, token).await?;
     ensure_changeable(&state.cfg, &booking)?;
-    let booking = cancel_booking(&state.pool, booking.id, By::Client).await?;
+    let booking = cancel_booking(&state, booking.id, By::Client).await?;
     Ok(Json(visit_json(&state.cfg, &booking)))
 }
 
-pub async fn cancel_booking(pool: &PgPool, id: Uuid, by: By) -> ApiResult<Booking> {
-    let mut tx = pool.begin().await?;
-    let booking: Booking = sqlx::query_as(
-        "UPDATE bookings SET status = 'cancelled', cancelled_by = $2
-          WHERE id = $1 AND status = 'confirmed' AND starts_at > now() RETURNING *",
-    )
-    .bind(id)
-    .bind(if by == By::Client { "client" } else { "practice" })
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "not_active", "Ta wizyta już się odbyła lub jest odwołana."))?;
-    notify::drop_pending(&mut tx, id).await?;
-    notify::enqueue_change(&mut tx, &booking, "cancelled", by).await?;
-    tx.commit().await?;
-    Ok(booking)
+pub async fn cancel_booking(state: &AppState, id: Uuid, by: By) -> ApiResult<Booking> {
+    let cancel = |mut booking: Booking| {
+        if booking.status != "confirmed" || booking.starts_at <= Utc::now() {
+            return Err(ApiError::not_active());
+        }
+        booking.status = "cancelled".into();
+        booking.cancelled_by = Some(if by == By::Client { "client" } else { "practice" }.into());
+        let messages = notify::change_messages(&booking, "cancelled", by);
+        Ok((booking, messages))
+    };
+    state.store.change_booking(id, cancel).await
 }
 
 #[derive(Deserialize)]
@@ -449,7 +407,7 @@ pub async fn reschedule(
     Path(token): Path<Uuid>,
     Json(input): Json<Move>,
 ) -> ApiResult<Json<Value>> {
-    let booking = by_token(&state.pool, token).await?;
+    let booking = by_token(&state, token).await?;
     ensure_changeable(&state.cfg, &booking)?;
     if booking.starts_at == input.starts_at {
         return Err(ApiError::invalid("To jest obecny termin wizyty. Wybierz inny."));
@@ -463,30 +421,28 @@ pub async fn reschedule(
 
 /// Changes the time, keeping the length, and replaces messages that describe the old time.
 pub async fn move_booking(state: &AppState, booking: &Booking, starts_at: DateTime<Utc>, by: By) -> ApiResult<Booking> {
-    let ends_at = starts_at + (booking.ends_at - booking.starts_at);
-    let mut tx = state.pool.begin().await?;
-    // Matching the old time as well makes two simultaneous moves safe.
-    let booking: Booking = sqlx::query_as(
-        "UPDATE bookings SET starts_at = $2, ends_at = $3, blocked_until = $4
-          WHERE id = $1 AND status = 'confirmed' AND starts_at = $5 RETURNING *",
-    )
-    .bind(booking.id)
-    .bind(starts_at)
-    .bind(ends_at)
-    .bind(ends_at + state.cfg.buffer)
-    .bind(booking.starts_at)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "changed", "Ta wizyta właśnie się zmieniła. Odśwież stronę."))?;
-    notify::drop_pending(&mut tx, booking.id).await?;
-    notify::enqueue_change(&mut tx, &booking, "rescheduled", by).await?;
-    notify::enqueue_reminders(&mut tx, &booking).await?;
-    tx.commit().await?;
-    Ok(booking)
+    let old_start = booking.starts_at;
+    let change = |mut booking: Booking| {
+        // Matching the old time as well makes two simultaneous moves safe.
+        if booking.status != "confirmed" || booking.starts_at != old_start {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "changed",
+                "Ta wizyta właśnie się zmieniła. Odśwież stronę.",
+            ));
+        }
+        booking.ends_at = starts_at + (booking.ends_at - booking.starts_at);
+        booking.starts_at = starts_at;
+        booking.blocked_until = booking.ends_at + state.cfg.buffer;
+        let mut messages = notify::change_messages(&booking, "rescheduled", by);
+        messages.extend(notify::reminder_messages(&booking));
+        Ok((booking, messages))
+    };
+    state.store.change_booking(booking.id, change).await
 }
 
 pub async fn calendar_file(State(state): State<AppState>, Path(token): Path<Uuid>) -> ApiResult<impl IntoResponse> {
-    let booking = by_token(&state.pool, token).await?;
+    let booking = by_token(&state, token).await?;
     let site = &state.cfg.site;
     let escape = |s: &str| s.replace('\\', "\\\\").replace(',', "\\,").replace(';', "\\;");
     let place = match &booking.meeting_url {

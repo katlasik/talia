@@ -1,8 +1,7 @@
 use std::{env, net::SocketAddr, path::PathBuf};
 
 use anyhow::{Context, Result};
-use sqlx::postgres::PgPoolOptions;
-use talia_api::{AppState, app, config::Config, sync_services};
+use talia_api::{AppState, app, config::Config, store::Store};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -22,17 +21,12 @@ async fn main() -> Result<()> {
         tracing::warn!("PRACTICE_EMAIL is not set: the practice will not be notified and the contact form is off");
     }
 
-    let pool = PgPoolOptions::new()
-        .max_connections(10)
-        .connect(&env::var("DATABASE_URL").context("DATABASE_URL is required")?)
-        .await
-        .context("connecting to Postgres")?;
-    sqlx::migrate!().run(&pool).await?;
-    sync_services(&pool, &cfg).await?;
+    let project = env::var("GCP_PROJECT_ID").context("GCP_PROJECT_ID is required")?;
+    let store = Store::connect(&project).await.context("connecting to Firestore")?;
 
-    let state = AppState::new(pool.clone(), cfg)?;
+    let state = AppState::new(store.clone(), cfg)?;
     let notifier = state.notifier.clone();
-    tokio::spawn(async move { notifier.run(pool).await });
+    tokio::spawn(async move { notifier.run(store).await });
 
     let web_dir = PathBuf::from(env::var("WEB_DIR").unwrap_or_else(|_| "../web/dist".into()));
     let address = env::var("LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());

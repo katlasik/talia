@@ -16,11 +16,12 @@ use uuid::Uuid;
 use crate::{
     AppState,
     bookings::{
-        Booking, By, Client, Mode, cancel_booking, clean_email, clean_name, clean_phone, find_service, insert_booking,
+        By, Client, Mode, cancel_booking, clean_email, clean_name, clean_phone, find_service, insert_booking,
         local_time, move_booking,
     },
     error::{ApiError, ApiResult},
     limit::ClientIp,
+    store::TimeOff,
 };
 
 const COOKIE: &str = "talia_session";
@@ -53,12 +54,7 @@ impl FromRequestParts<AppState> for Admin {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         let denied = || ApiError::unauthorized("Zaloguj się, aby korzystać z panelu.");
         let token = session_token(&parts.headers).ok_or_else(denied)?;
-        let valid: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM admin_sessions WHERE token_hash = $1 AND expires_at > now())",
-        )
-        .bind(hash(token))
-        .fetch_one(&state.pool)
-        .await?;
+        let valid = state.store.session_valid(&hash(token)).await?;
         if valid { Ok(Admin) } else { Err(denied()) }
     }
 }
@@ -80,32 +76,20 @@ pub async fn login(
     }
     // Two v4 UUIDs: 244 random bits from the operating system.
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    sqlx::query("DELETE FROM admin_sessions WHERE expires_at <= now()").execute(&state.pool).await?;
-    sqlx::query("INSERT INTO admin_sessions (token_hash, expires_at) VALUES ($1, $2)")
-        .bind(hash(&token))
-        .bind(Utc::now() + Duration::hours(SESSION_HOURS))
-        .execute(&state.pool)
-        .await?;
+    state.store.add_session(&hash(&token), Utc::now() + Duration::hours(SESSION_HOURS)).await?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie(&state, &token, SESSION_HOURS * 3600))]))
 }
 
 pub async fn logout(_: Admin, State(state): State<AppState>, headers: HeaderMap) -> ApiResult<impl IntoResponse> {
     if let Some(token) = session_token(&headers) {
-        sqlx::query("DELETE FROM admin_sessions WHERE token_hash = $1").bind(hash(token)).execute(&state.pool).await?;
+        state.store.delete_session(&hash(token)).await?;
     }
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie(&state, "", 0))]))
 }
 
 pub async fn list_bookings(_: Admin, State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let bookings: Vec<Booking> =
-        sqlx::query_as("SELECT * FROM bookings WHERE status = 'confirmed' AND ends_at > now() ORDER BY starts_at")
-            .fetch_all(&state.pool)
-            .await?;
-    let failed: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT booking_id FROM notifications WHERE status = 'failed' AND recipient = 'client'",
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let (bookings, failed) =
+        tokio::try_join!(state.store.upcoming_bookings(), state.store.bookings_with_failed_client_messages())?;
     let bookings: Vec<Value> = bookings
         .iter()
         .map(|b| {
@@ -133,7 +117,7 @@ pub async fn list_bookings(_: Admin, State(state): State<AppState>) -> ApiResult
 }
 
 pub async fn cancel(_: Admin, State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    cancel_booking(&state.pool, id, By::Practice).await?;
+    cancel_booking(&state, id, By::Practice).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -205,8 +189,8 @@ pub async fn create(
     if client.sms_reminder && client.phone.is_empty() {
         return Err(ApiError::invalid("Podaj telefon, żeby wysłać przypomnienie SMS-em."));
     }
-    let service = find_service(&state.pool, &input.service, input.mode).await?;
-    let booking = insert_booking(&state, &service, input.mode, starts_at, client, By::Practice)
+    let service = find_service(&state.cfg, &input.service, input.mode)?;
+    let booking = insert_booking(&state, service, input.mode, starts_at, client, By::Practice)
         .await
         .map_err(|e| explain_overlap(&state, e))?;
     Ok((StatusCode::CREATED, Json(json!({ "id": booking.id }))))
@@ -224,14 +208,10 @@ pub async fn reschedule(
     Json(input): Json<MoveVisit>,
 ) -> ApiResult<StatusCode> {
     let starts_at = visit_time(&state, &input.starts_at)?;
-    let booking: Booking =
-        sqlx::query_as("SELECT * FROM bookings WHERE id = $1 AND status = 'confirmed' AND starts_at > now()")
-            .bind(id)
-            .fetch_optional(&state.pool)
-            .await?
-            .ok_or_else(|| {
-                ApiError::new(StatusCode::CONFLICT, "not_active", "Ta wizyta już się zaczęła lub jest odwołana.")
-            })?;
+    let booking =
+        state.store.booking(id).await?.filter(|b| b.status == "confirmed" && b.starts_at > Utc::now()).ok_or_else(
+            || ApiError::new(StatusCode::CONFLICT, "not_active", "Ta wizyta już się zaczęła lub jest odwołana."),
+        )?;
     if booking.starts_at == starts_at {
         return Err(ApiError::invalid("To jest obecny termin wizyty. Wybierz inny."));
     }
@@ -240,7 +220,7 @@ pub async fn reschedule(
 }
 
 /// Weekly opening hours, in the practice's local time.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hours {
     /// 1 = Monday
     pub weekday: i16,
@@ -265,12 +245,7 @@ mod hhmm {
 }
 
 pub async fn get_hours(_: Admin, State(state): State<AppState>) -> ApiResult<Json<Vec<Hours>>> {
-    let hours = sqlx::query_as(
-        "SELECT weekday, start_time, end_time, mode FROM availability_rules ORDER BY weekday, start_time",
-    )
-    .fetch_all(&state.pool)
-    .await?;
-    Ok(Json(hours))
+    Ok(Json(state.store.hours().await?))
 }
 
 /// Replaces the whole week. Existing bookings stay as they are.
@@ -290,33 +265,25 @@ pub async fn put_hours(
             return Err(ApiError::invalid("Godzina zakończenia musi być późniejsza niż rozpoczęcia."));
         }
     }
-    let mut tx = state.pool.begin().await?;
-    sqlx::query("DELETE FROM availability_rules").execute(&mut *tx).await?;
-    for h in &hours {
-        sqlx::query("INSERT INTO availability_rules (weekday, start_time, end_time, mode) VALUES ($1, $2, $3, $4)")
-            .bind(h.weekday)
-            .bind(h.start_time)
-            .bind(h.end_time)
-            .bind(&h.mode)
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
+    state.store.put_hours(hours).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn list_time_off(_: Admin, State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let rows: Vec<(i64, DateTime<Utc>, DateTime<Utc>, String)> =
-        sqlx::query_as("SELECT id, starts_at, ends_at, note FROM time_off WHERE ends_at > now() ORDER BY starts_at")
-            .fetch_all(&state.pool)
-            .await?;
-    let rows: Vec<Value> = rows
-        .into_iter()
-        .map(|(id, from, to, note)| {
-            json!({ "id": id, "starts_at": local_time(&state.cfg, from), "ends_at": local_time(&state.cfg, to), "note": note })
+    let entries = state.store.time_off().await?;
+    let entries: Vec<Value> = entries
+        .iter()
+        .filter(|t| t.ends_at > Utc::now())
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "starts_at": local_time(&state.cfg, t.starts_at),
+                "ends_at": local_time(&state.cfg, t.ends_at),
+                "note": t.note,
+            })
         })
         .collect();
-    Ok(Json(json!(rows)))
+    Ok(Json(json!(entries)))
 }
 
 #[derive(Deserialize)]
@@ -337,24 +304,14 @@ pub async fn add_time_off(
         return Err(ApiError::invalid("Koniec przerwy musi być późniejszy niż początek."));
     }
     let note: String = input.note.trim().chars().take(200).collect();
-    sqlx::query("INSERT INTO time_off (starts_at, ends_at, note) VALUES ($1, $2, $3)")
-        .bind(from)
-        .bind(to)
-        .bind(note)
-        .execute(&state.pool)
-        .await?;
+    state.store.add_time_off(TimeOff { id: Uuid::new_v4(), starts_at: from, ends_at: to, note }).await?;
     // Booked visits are never cancelled silently; the panel warns about them instead.
-    let conflicts: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM bookings WHERE status = 'confirmed' AND starts_at < $2 AND ends_at > $1",
-    )
-    .bind(from)
-    .bind(to)
-    .fetch_one(&state.pool)
-    .await?;
+    let bookings = state.store.upcoming_bookings().await?;
+    let conflicts = bookings.iter().filter(|b| b.starts_at < to && b.ends_at > from).count();
     Ok((StatusCode::CREATED, Json(json!({ "conflicts": conflicts }))))
 }
 
-pub async fn delete_time_off(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
-    sqlx::query("DELETE FROM time_off WHERE id = $1").bind(id).execute(&state.pool).await?;
+pub async fn delete_time_off(_: Admin, State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    state.store.delete_time_off(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

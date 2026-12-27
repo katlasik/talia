@@ -16,51 +16,27 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     routing::{delete, get, post},
 };
-use sqlx::PgPool;
 use tower_http::{
     limit::RequestBodyLimitLayer,
     services::{ServeDir, ServeFile},
     set_header::SetResponseHeaderLayer,
 };
 
-use crate::{config::Config, limit::Limiter, notify::Notifier};
+use crate::{config::Config, limit::Limiter, notify::Notifier, store::Store};
 
 #[derive(Clone)]
 pub struct AppState {
-    pub pool: PgPool,
+    pub store: Store,
     pub cfg: Arc<Config>,
     pub notifier: Arc<Notifier>,
     pub limiter: Arc<Limiter>,
 }
 
 impl AppState {
-    pub fn new(pool: PgPool, cfg: Config) -> Result<Self> {
+    pub fn new(store: Store, cfg: Config) -> Result<Self> {
         let cfg = Arc::new(cfg);
-        Ok(Self { pool, notifier: Arc::new(Notifier::new(cfg.clone())?), cfg, limiter: Arc::default() })
+        Ok(Self { store, notifier: Arc::new(Notifier::new(cfg.clone())?), cfg, limiter: Arc::default() })
     }
-}
-
-/// Copies the price list from content/services.json; services missing there are switched off.
-pub async fn sync_services(pool: &PgPool, cfg: &Config) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("UPDATE services SET active = FALSE").execute(&mut *tx).await?;
-    for s in &cfg.services {
-        sqlx::query(
-            "INSERT INTO services (slug, name, duration_min, price_pln, onsite, online) VALUES ($1, $2, $3, $4, $5, $6)
-             ON CONFLICT (slug) DO UPDATE SET name = $2, duration_min = $3, price_pln = $4, onsite = $5, online = $6,
-                                              active = TRUE",
-        )
-        .bind(&s.slug)
-        .bind(&s.name)
-        .bind(s.duration_min)
-        .bind(s.price_pln)
-        .bind(s.onsite)
-        .bind(s.online)
-        .execute(&mut *tx)
-        .await?;
-    }
-    tx.commit().await?;
-    Ok(())
 }
 
 pub fn api(state: AppState) -> Router {

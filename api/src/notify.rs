@@ -9,12 +9,12 @@ use lettre::{
     message::{Mailbox, header::ContentType},
 };
 use serde_json::Value;
-use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
     bookings::{Booking, By},
     config::Config,
+    store::{Notification, Store},
 };
 
 /// The e-mail goes out while the visit can still be moved online, the SMS a day before.
@@ -38,75 +38,53 @@ const MONTHS: [&str; 12] = [
     "grudnia",
 ];
 
-type Tx<'a> = Transaction<'a, Postgres>;
-
-async fn enqueue(
-    tx: &mut Tx<'_>,
-    booking: Uuid,
-    (recipient, channel, kind): (&str, &str, &str),
-    send_at: DateTime<Utc>,
-) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO notifications (booking_id, recipient, channel, kind, send_at) VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(booking)
-    .bind(recipient)
-    .bind(channel)
-    .bind(kind)
-    .bind(send_at)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
+fn message(booking: &Booking, (recipient, channel, kind): (&str, &str, &str), send_at: DateTime<Utc>) -> Notification {
+    Notification {
+        id: Uuid::new_v4(),
+        booking_id: booking.id,
+        recipient: recipient.into(),
+        channel: channel.into(),
+        kind: kind.into(),
+        send_at,
+        status: "pending".into(),
+        attempts: 0,
+        last_error: None,
+        sent_at: None,
+    }
 }
 
-pub async fn enqueue_change(tx: &mut Tx<'_>, booking: &Booking, kind: &str, by: By) -> sqlx::Result<()> {
+/// Messages about a change, to send at once.
+pub fn change_messages(booking: &Booking, kind: &str, by: By) -> Vec<Notification> {
     let now = Utc::now();
+    let mut messages = vec![];
     if !booking.client_email.is_empty() {
-        enqueue(tx, booking.id, ("client", "email", kind), now).await?;
+        messages.push(message(booking, ("client", "email", kind), now));
     }
     if by == By::Client {
-        enqueue(tx, booking.id, ("practice", "email", kind), now).await?;
+        messages.push(message(booking, ("practice", "email", kind), now));
     }
-    Ok(())
+    messages
 }
 
 /// Reminders whose moment has already passed are left out: the confirmation covers them.
-pub async fn enqueue_reminders(tx: &mut Tx<'_>, booking: &Booking) -> sqlx::Result<()> {
+pub fn reminder_messages(booking: &Booking) -> Vec<Notification> {
     let now = Utc::now();
+    let mut messages = vec![];
     let email_at = booking.starts_at - Duration::hours(EMAIL_REMINDER_HOURS);
     if !booking.client_email.is_empty() && email_at > now {
-        enqueue(tx, booking.id, ("client", "email", "reminder"), email_at).await?;
+        messages.push(message(booking, ("client", "email", "reminder"), email_at));
     }
     let sms_at = booking.starts_at - Duration::hours(SMS_REMINDER_HOURS);
     if booking.sms_reminder && sms_at > now {
-        enqueue(tx, booking.id, ("client", "sms", "reminder"), sms_at).await?;
+        messages.push(message(booking, ("client", "sms", "reminder"), sms_at));
     }
-    Ok(())
-}
-
-/// After a change, anything not sent yet describes the old state.
-pub async fn drop_pending(tx: &mut Tx<'_>, booking: Uuid) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM notifications WHERE booking_id = $1 AND status = 'pending'")
-        .bind(booking)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
+    messages
 }
 
 pub struct Notifier {
     cfg: Arc<Config>,
     mail: Option<(AsyncSmtpTransport<Tokio1Executor>, Mailbox)>,
     http: reqwest::Client,
-}
-
-#[derive(sqlx::FromRow)]
-struct Due {
-    id: i64,
-    booking_id: Uuid,
-    recipient: String,
-    channel: String,
-    kind: String,
-    attempts: i32,
 }
 
 enum Outcome {
@@ -171,9 +149,10 @@ impl Notifier {
         Ok(())
     }
 
-    async fn deliver(&self, pool: &PgPool, due: &Due) -> Result<Outcome> {
-        let booking: Booking =
-            sqlx::query_as("SELECT * FROM bookings WHERE id = $1").bind(due.booking_id).fetch_one(pool).await?;
+    async fn deliver(&self, store: &Store, due: &Notification) -> Result<Outcome> {
+        let Some(booking) = store.booking(due.booking_id).await? else {
+            return Ok(Outcome::Skipped("visit deleted"));
+        };
         if due.kind != "cancelled" && booking.status == "cancelled" {
             return Ok(Outcome::Skipped("visit cancelled"));
         }
@@ -204,48 +183,33 @@ impl Notifier {
     }
 
     /// Sends one due message. Returns false when there is nothing to do.
-    pub async fn send_next(&self, pool: &PgPool) -> Result<bool> {
-        // Pushing send_at forward leases the row: if we crash, it is retried later.
-        let due: Option<Due> = sqlx::query_as(
-            "UPDATE notifications SET status = 'sending', attempts = attempts + 1,
-                    send_at = now() + interval '5 minutes'
-              WHERE id = (SELECT id FROM notifications
-                           WHERE status IN ('pending', 'sending') AND send_at <= now()
-                           ORDER BY send_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-              RETURNING id, booking_id, recipient, channel, kind, attempts",
-        )
-        .fetch_optional(pool)
-        .await?;
-        let Some(due) = due else { return Ok(false) };
-
-        let (status, error, retry_min) = match self.deliver(pool, &due).await {
-            Ok(Outcome::Sent) => ("sent", None, 0),
-            Ok(Outcome::Skipped(why)) => ("skipped", Some(why.to_owned()), 0),
+    pub async fn send_next(&self, store: &Store) -> Result<bool> {
+        let Some(mut due) = store.claim_due().await? else { return Ok(false) };
+        due.last_error = None;
+        match self.deliver(store, &due).await {
+            Ok(Outcome::Sent) => {
+                due.status = "sent".into();
+                due.sent_at = Some(Utc::now());
+            }
+            Ok(Outcome::Skipped(why)) => {
+                due.status = "skipped".into();
+                due.last_error = Some(why.to_owned());
+            }
             Err(error) => {
                 let error = format!("{error:#}");
-                tracing::warn!(id = due.id, attempts = due.attempts, %error, "notification not sent");
-                let status = if due.attempts >= MAX_ATTEMPTS { "failed" } else { "pending" };
-                (status, Some(error), 1 << due.attempts.min(MAX_ATTEMPTS))
+                tracing::warn!(id = %due.id, attempts = due.attempts, %error, "notification not sent");
+                due.status = if due.attempts >= MAX_ATTEMPTS { "failed" } else { "pending" }.into();
+                due.last_error = Some(error);
+                due.send_at = Utc::now() + Duration::minutes(1 << due.attempts.min(MAX_ATTEMPTS));
             }
-        };
-        sqlx::query(
-            "UPDATE notifications SET status = $2, last_error = $3,
-                    sent_at = CASE WHEN $2 = 'sent' THEN now() END,
-                    send_at = now() + make_interval(mins => $4)
-              WHERE id = $1",
-        )
-        .bind(due.id)
-        .bind(status)
-        .bind(error)
-        .bind(retry_min)
-        .execute(pool)
-        .await?;
+        }
+        store.finish(&due).await?;
         Ok(true)
     }
 
-    pub async fn run(&self, pool: PgPool) {
+    pub async fn run(&self, store: Store) {
         loop {
-            match self.send_next(&pool).await {
+            match self.send_next(&store).await {
                 Ok(true) => continue,
                 Ok(false) => {}
                 Err(error) => tracing::error!(%error, "notification worker"),

@@ -1,24 +1,25 @@
-//! End-to-end API tests. Each test gets its own database (needs DATABASE_URL).
+//! End-to-end API tests against the Firestore emulator (needs FIRESTORE_EMULATOR_HOST). Each test uses its own project.
 
 use axum::{
     Router,
     body::Body,
     http::{Request, StatusCode, header},
 };
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use talia_api::{
     AppState, api,
+    bookings::Booking,
     config::{Config, Sms},
-    sync_services,
+    store::{Notification, Store},
 };
 use tower::ServiceExt;
+use uuid::Uuid;
 
 const PASSWORD: &str = "test-password-123";
 
-async fn setup(pool: &PgPool, tweak: impl FnOnce(&mut Config)) -> (Router, AppState) {
+async fn setup(tweak: impl FnOnce(&mut Config)) -> (Router, AppState) {
     let (site, services) = Config::content().unwrap();
     let mut cfg = Config {
         site,
@@ -37,8 +38,9 @@ async fn setup(pool: &PgPool, tweak: impl FnOnce(&mut Config)) -> (Router, AppSt
         trust_proxy: false,
     };
     tweak(&mut cfg);
-    sync_services(pool, &cfg).await.unwrap();
-    let state = AppState::new(pool.clone(), cfg).unwrap();
+    assert!(std::env::var("FIRESTORE_EMULATOR_HOST").is_ok(), "set FIRESTORE_EMULATOR_HOST (see `make test`)");
+    let store = Store::connect(&format!("test-{}", Uuid::new_v4().simple())).await.unwrap();
+    let state = AppState::new(store, cfg).unwrap();
     (api(state.clone()), state)
 }
 
@@ -83,8 +85,18 @@ fn booking(starts_at: &str, mode: &str) -> Value {
     })
 }
 
-async fn count(pool: &PgPool, filter: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT count(*) FROM notifications WHERE {filter}")).fetch_one(pool).await.unwrap()
+/// Id of the visit behind a private link.
+async fn id_of(state: &AppState, token: &Value) -> Uuid {
+    let token = token.as_str().unwrap().parse().unwrap();
+    state.store.booking_by_token(token).await.unwrap().unwrap().id
+}
+
+/// A visit's messages as sorted "recipient channel kind".
+async fn messages(state: &AppState, id: Uuid) -> Vec<String> {
+    let messages = state.store.messages(id).await.unwrap();
+    let mut list: Vec<_> = messages.iter().map(|m| format!("{} {} {}", m.recipient, m.channel, m.kind)).collect();
+    list.sort();
+    list
 }
 
 async fn login(app: &Router) -> String {
@@ -99,22 +111,24 @@ async fn login(app: &Router) -> String {
     cookie.split(';').next().unwrap().to_owned()
 }
 
-#[sqlx::test]
-async fn book_move_and_cancel(pool: PgPool) {
-    let (app, _) = setup(&pool, |_| {}).await;
+#[tokio::test]
+async fn book_move_and_cancel() {
+    let (app, state) = setup(|_| {}).await;
     let free = slots(&app, "online").await;
     let (first, second) = (&free[0], &free[1]);
 
     let (status, body) = call(&app, "POST", "/api/bookings", None, Some(booking(first, "online"))).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let visit = format!("/api/visits/{}", body["token"].as_str().unwrap());
+    let id = id_of(&state, &body["token"]).await;
     assert!(!slots(&app, "online").await.contains(first));
     // The same hour is gone for on-site visits as well: there is one psychologist.
     assert!(!slots(&app, "onsite").await.contains(first));
     // Confirmation to both sides, plus e-mail and SMS reminders.
-    assert_eq!(count(&pool, "kind = 'confirmed'").await, 2);
-    assert_eq!(count(&pool, "kind = 'reminder' AND channel = 'email'").await, 1);
-    assert_eq!(count(&pool, "kind = 'reminder' AND channel = 'sms'").await, 1);
+    assert_eq!(
+        messages(&state, id).await,
+        ["client email confirmed", "client email reminder", "client sms reminder", "practice email confirmed"]
+    );
 
     let (status, body) = call(&app, "GET", &visit, None, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -127,26 +141,27 @@ async fn book_move_and_cancel(pool: PgPool) {
     assert_eq!(body["starts_at"], *second);
     let free = slots(&app, "online").await;
     assert!(free.contains(first) && !free.contains(second));
-    let reminder_matches: bool = sqlx::query_scalar(
-        "SELECT bool_and(n.send_at IN (b.starts_at - interval '48 hours', b.starts_at - interval '24 hours')) AND count(*) = 2
-           FROM notifications n JOIN bookings b ON b.id = n.booking_id WHERE n.kind = 'reminder'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert!(reminder_matches, "reminders follow the new time");
+    assert_eq!(
+        messages(&state, id).await,
+        ["client email reminder", "client email rescheduled", "client sms reminder", "practice email rescheduled"]
+    );
+    let starts_at: DateTime<Utc> = second.parse().unwrap();
+    for message in state.store.messages(id).await.unwrap().iter().filter(|m| m.kind == "reminder") {
+        let hours = if message.channel == "sms" { 24 } else { 48 };
+        assert_eq!(message.send_at, starts_at - Duration::hours(hours), "reminders follow the new time");
+    }
 
     let (status, body) = call(&app, "POST", &format!("{visit}/cancel"), None, None).await;
     assert_eq!((status, &body["status"]), (StatusCode::OK, &json!("cancelled")));
     assert!(slots(&app, "online").await.contains(second));
-    assert_eq!(count(&pool, "kind = 'reminder' AND status = 'pending'").await, 0);
+    assert_eq!(messages(&state, id).await, ["client email cancelled", "practice email cancelled"]);
     let (status, _) = call(&app, "POST", &format!("{visit}/cancel"), None, None).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
-#[sqlx::test]
-async fn simultaneous_bookings_get_one_winner(pool: PgPool) {
-    let (app, _) = setup(&pool, |_| {}).await;
+#[tokio::test]
+async fn simultaneous_bookings_get_one_winner() {
+    let (app, _) = setup(|_| {}).await;
     let slot = slots(&app, "online").await.remove(0);
     let attempt = || call(&app, "POST", "/api/bookings", None, Some(booking(&slot, "online")));
     let results = tokio::join!(attempt(), attempt(), attempt(), attempt());
@@ -155,9 +170,9 @@ async fn simultaneous_bookings_get_one_winner(pool: PgPool) {
     assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT, StatusCode::CONFLICT, StatusCode::CONFLICT]);
 }
 
-#[sqlx::test]
-async fn rejects_times_outside_the_calendar(pool: PgPool) {
-    let (app, _) = setup(&pool, |_| {}).await;
+#[tokio::test]
+async fn rejects_times_outside_the_calendar() {
+    let (app, _) = setup(|_| {}).await;
     let slot = slots(&app, "onsite").await.remove(0);
     let shifted = (chrono::DateTime::parse_from_rfc3339(&slot).unwrap() + Duration::minutes(17)).to_rfc3339();
     for time in [shifted.as_str(), "2020-01-06T09:00:00+01:00", "2099-01-05T09:00:00+01:00"] {
@@ -170,32 +185,34 @@ async fn rejects_times_outside_the_calendar(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test]
-async fn late_changes_are_refused(pool: PgPool) {
-    let (app, _) = setup(&pool, |_| {}).await;
+#[tokio::test]
+async fn late_changes_are_refused() {
+    let (app, state) = setup(|_| {}).await;
     let slot = slots(&app, "onsite").await.remove(0);
     let (_, body) = call(&app, "POST", "/api/bookings", None, Some(booking(&slot, "onsite"))).await;
-    sqlx::query(
-        "UPDATE bookings SET starts_at = now() + interval '3 hours', ends_at = now() + interval '4 hours',
-                blocked_until = now() + interval '4 hours'",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    let id = id_of(&state, &body["token"]).await;
+    let soon = Utc::now() + Duration::hours(3);
+    let bring_forward = |mut booking: Booking| {
+        booking.starts_at = soon;
+        booking.ends_at = soon + Duration::hours(1);
+        booking.blocked_until = booking.ends_at;
+        Ok((booking, vec![]))
+    };
+    state.store.change_booking(id, bring_forward).await.unwrap();
     let uri = format!("/api/visits/{}/cancel", body["token"].as_str().unwrap());
     let (status, body) = call(&app, "POST", &uri, None, None).await;
     assert_eq!((status, &body["code"]), (StatusCode::CONFLICT, &json!("too_late")));
 }
 
-#[sqlx::test]
-async fn panel_requires_login_and_controls_the_calendar(pool: PgPool) {
-    let (app, _) = setup(&pool, |_| {}).await;
+#[tokio::test]
+async fn panel_requires_login_and_controls_the_calendar() {
+    let (app, _) = setup(|_| {}).await;
     for (method, uri) in [
         ("GET", "/api/admin/bookings"),
         ("POST", "/api/admin/bookings/00000000-0000-0000-0000-000000000000/reschedule"),
         ("GET", "/api/admin/hours"),
         ("GET", "/api/admin/time-off"),
-        ("DELETE", "/api/admin/time-off/1"),
+        ("DELETE", "/api/admin/time-off/00000000-0000-0000-0000-000000000000"),
         ("POST", "/api/admin/logout"),
     ] {
         assert_eq!(call(&app, method, uri, None, None).await.0, StatusCode::UNAUTHORIZED, "{uri}");
@@ -216,6 +233,11 @@ async fn panel_requires_login_and_controls_the_calendar(pool: PgPool) {
     assert_eq!((status, &body["conflicts"]), (StatusCode::CREATED, &json!(1)));
     assert!(!slots(&app, "onsite").await.iter().any(|s| s.starts_with(day)));
 
+    let (_, entries) = call(&app, "GET", "/api/admin/time-off", cookie, None).await;
+    let uri = format!("/api/admin/time-off/{}", entries[0]["id"].as_str().unwrap());
+    assert_eq!(call(&app, "DELETE", &uri, cookie, None).await.0, StatusCode::NO_CONTENT);
+    assert!(slots(&app, "onsite").await.iter().any(|s| s.starts_with(day)));
+
     let hours = json!([{ "weekday": 3, "start_time": "10:00", "end_time": "11:00", "mode": "online" }]);
     let (status, _) = call(&app, "PUT", "/api/admin/hours", cookie, Some(hours)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -231,9 +253,9 @@ async fn taken(app: &Router) -> Vec<Value> {
     body["days"].as_array().unwrap().iter().flat_map(|d| d["taken"].as_array().unwrap().clone()).collect()
 }
 
-#[sqlx::test]
-async fn practice_adds_and_moves_visits(pool: PgPool) {
-    let (app, _) = setup(&pool, |_| {}).await;
+#[tokio::test]
+async fn practice_adds_and_moves_visits() {
+    let (app, state) = setup(|_| {}).await;
     let free = slots(&app, "onsite").await;
     let (first, second) = (&free[0], &free[1]);
     let visit = |starts_at: &str| json!({ "service": "pierwsza-konsultacja", "mode": "onsite", "starts_at": starts_at, "name": "Jan Kowalski" });
@@ -247,7 +269,8 @@ async fn practice_adds_and_moves_visits(pool: PgPool) {
     assert_eq!(taken(&app).await, [json!(first)]);
     assert!(!slots(&app, "onsite").await.contains(first));
     // No contact details and the practice's own change: nobody to write to.
-    assert_eq!(count(&pool, "TRUE").await, 0);
+    let id: Uuid = body["id"].as_str().unwrap().parse().unwrap();
+    assert!(messages(&state, id).await.is_empty());
 
     let (status, clash) = call(&app, "POST", uri, cookie, Some(visit(&first[..16]))).await;
     assert_eq!((status, &clash["code"]), (StatusCode::CONFLICT, &json!("slot_taken")));
@@ -271,8 +294,10 @@ async fn practice_adds_and_moves_visits(pool: PgPool) {
     evening["sms_reminder"] = json!(true);
     let (status, body) = call(&app, "POST", uri, cookie, Some(evening)).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    assert_eq!(count(&pool, "recipient = 'client'").await, 3);
-    assert_eq!(count(&pool, "recipient = 'practice'").await, 0);
+    assert_eq!(
+        messages(&state, body["id"].as_str().unwrap().parse().unwrap()).await,
+        ["client email confirmed", "client email reminder", "client sms reminder"]
+    );
 }
 
 /// Runs a fake SMSAPI that answers every request with `reply`.
@@ -290,37 +315,49 @@ async fn fake_sms(reply: Value) -> (String, tokio::sync::mpsc::UnboundedReceiver
     (url, receiver)
 }
 
-async fn booked_with_sms_due(pool: &PgPool, reply: Value) -> (AppState, tokio::sync::mpsc::UnboundedReceiver<String>) {
+/// A visit whose only unsent message is an SMS due now. Returns the visit id too.
+async fn booked_with_sms_due(reply: Value) -> (AppState, Uuid, tokio::sync::mpsc::UnboundedReceiver<String>) {
     let (url, received) = fake_sms(reply).await;
-    let (app, state) = setup(pool, |cfg| cfg.sms = Some(Sms { url, token: "t".into(), sender: None })).await;
+    let (app, state) = setup(|cfg| cfg.sms = Some(Sms { url, token: "t".into(), sender: None })).await;
     let slot = slots(&app, "onsite").await.remove(0);
-    call(&app, "POST", "/api/bookings", None, Some(booking(&slot, "onsite"))).await;
-    sqlx::query("DELETE FROM notifications WHERE channel <> 'sms'").execute(pool).await.unwrap();
-    sqlx::query("UPDATE notifications SET send_at = now()").execute(pool).await.unwrap();
-    (state, received)
+    let (_, body) = call(&app, "POST", "/api/bookings", None, Some(booking(&slot, "onsite"))).await;
+    let id = id_of(&state, &body["token"]).await;
+    for message in state.store.messages(id).await.unwrap() {
+        let status = if message.channel == "sms" { "pending" } else { "sent" };
+        let due = Notification { status: status.into(), send_at: Utc::now(), ..message };
+        state.store.finish(&due).await.unwrap();
+    }
+    (state, id, received)
 }
 
-#[sqlx::test]
-async fn sms_reminder_is_sent_once(pool: PgPool) {
+async fn sms(state: &AppState, id: Uuid) -> Notification {
+    state.store.messages(id).await.unwrap().into_iter().find(|m| m.channel == "sms").unwrap()
+}
+
+#[tokio::test]
+async fn sms_reminder_is_sent_once() {
     let reply = json!({ "count": 1, "list": [{ "id": "1", "error": null }] });
-    let (state, mut received) = booked_with_sms_due(&pool, reply).await;
-    assert!(state.notifier.send_next(&pool).await.unwrap());
-    assert!(!state.notifier.send_next(&pool).await.unwrap());
+    let (state, id, mut received) = booked_with_sms_due(reply).await;
+    assert!(state.notifier.send_next(&state.store).await.unwrap());
+    assert!(!state.notifier.send_next(&state.store).await.unwrap());
     let body = received.recv().await.unwrap();
     assert!(body.contains("to=48600700800") && body.contains("Przypomnienie"), "{body}");
-    assert_eq!(count(&pool, "status = 'sent' AND sent_at IS NOT NULL").await, 1);
+    let sms = sms(&state, id).await;
+    assert_eq!(sms.status, "sent");
+    assert!(sms.sent_at.is_some());
 }
 
-#[sqlx::test]
-async fn failed_sms_is_retried_later(pool: PgPool) {
-    let (state, _received) = booked_with_sms_due(&pool, json!({ "error": 103, "message": "No credits" })).await;
-    assert!(state.notifier.send_next(&pool).await.unwrap());
-    assert_eq!(
-        count(&pool, "status = 'pending' AND attempts = 1 AND send_at > now() AND last_error LIKE '%No credits%'")
-            .await,
-        1
-    );
-    sqlx::query("UPDATE notifications SET attempts = 5, send_at = now()").execute(&pool).await.unwrap();
-    state.notifier.send_next(&pool).await.unwrap();
-    assert_eq!(count(&pool, "status = 'failed'").await, 1);
+#[tokio::test]
+async fn failed_sms_is_retried_later() {
+    let (state, id, _received) = booked_with_sms_due(json!({ "error": 103, "message": "No credits" })).await;
+    assert!(state.notifier.send_next(&state.store).await.unwrap());
+    let retry = sms(&state, id).await;
+    assert_eq!((retry.status.as_str(), retry.attempts), ("pending", 1));
+    assert!(retry.send_at > Utc::now());
+    assert!(retry.last_error.as_ref().unwrap().contains("No credits"));
+
+    let last_try = Notification { attempts: 5, send_at: Utc::now(), ..retry };
+    state.store.finish(&last_try).await.unwrap();
+    state.notifier.send_next(&state.store).await.unwrap();
+    assert_eq!(sms(&state, id).await.status, "failed");
 }
