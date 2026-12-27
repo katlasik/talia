@@ -1,0 +1,88 @@
+name: Deploy
+
+# Deploys the checked-out commit to one environment, prepared earlier with deploy/setup.sh.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      project_id:
+        type: string
+        required: true
+      wif_provider:
+        type: string
+        required: true
+      deploy_sa:
+        type: string
+        required: true
+      noindex:
+        description: Hide the site from search engines
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  REGION: europe-central2
+  PROJECT_ID: ${{ inputs.project_id }}
+  URL: https://${{ inputs.project_id }}.web.app
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: ${{ inputs.environment }}
+      url: https://${{ inputs.project_id }}.web.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ inputs.project_id }}
+          workload_identity_provider: ${{ inputs.wif_provider }}
+          service_account: ${{ inputs.deploy_sa }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm install --global firebase-tools@16.0.1
+
+      - name: Build and push the image
+        env:
+          IMAGE: europe-central2-docker.pkg.dev/${{ inputs.project_id }}/talia/api:${{ github.sha }}
+        run: |
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          # Without provenance one build is one version, so "keep the newest 3" means 3 builds.
+          docker build --target api --provenance=false --tag "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")" >> "$GITHUB_ENV"
+
+      - name: Firestore rules and indexes
+        run: firebase deploy --only firestore --project "$PROJECT_ID" --non-interactive
+
+      - name: API
+        run: |
+          gcloud run deploy talia-api --quiet --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
+            --service-account "talia-api@$PROJECT_ID.iam.gserviceaccount.com" \
+            --min-instances 0 --max-instances 1 --cpu 1 --memory 512Mi --cpu-throttling --timeout 60 \
+            --set-env-vars "GCP_PROJECT_ID=$PROJECT_ID,PUBLIC_URL=$URL,TRUST_PROXY=true" \
+            --set-secrets ADMIN_PASSWORD=ADMIN_PASSWORD:latest,WORKER_TOKEN=WORKER_TOKEN:latest
+
+      - name: Build the site
+        working-directory: web
+        run: npm ci && npx astro build
+      - name: Hide the site from search engines
+        if: inputs.noindex
+        run: |
+          jq '.hosting.headers[0].headers += [{ key: "X-Robots-Tag", value: "noindex" }]' firebase.json > "$RUNNER_TEMP/firebase.json"
+          mv "$RUNNER_TEMP/firebase.json" firebase.json
+      - name: Site
+        run: firebase deploy --only hosting --project "$PROJECT_ID" --non-interactive
+
+      - name: Smoke test
+        run: deploy/smoke.sh "$URL"

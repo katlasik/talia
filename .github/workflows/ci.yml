@@ -57,4 +57,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - run: docker build --target api .
       - run: docker build .
+
+  # Off until deploy/setup.sh has run and its variables are set in GitHub.
+  deploy-test:
+    needs: [lint, test, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.TEST_GCP_PROJECT_ID != ''
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-test
+      cancel-in-progress: false
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: test
+      project_id: ${{ vars.TEST_GCP_PROJECT_ID }}
+      wif_provider: ${{ vars.TEST_WIF_PROVIDER }}
+      deploy_sa: ${{ vars.TEST_DEPLOY_SA }}
+      noindex: true
