@@ -239,14 +239,17 @@ pub async fn reschedule(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Serialize, Deserialize, sqlx::FromRow)]
+/// Weekly opening hours, in the practice's local time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Hours {
-    weekday: i16,
+    /// 1 = Monday
+    pub weekday: i16,
     #[serde(with = "hhmm")]
-    start_time: NaiveTime,
+    pub start_time: NaiveTime,
     #[serde(with = "hhmm")]
-    end_time: NaiveTime,
-    mode: String,
+    pub end_time: NaiveTime,
+    /// onsite, online, any
+    pub mode: String,
 }
 
 mod hhmm {

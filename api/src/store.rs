@@ -4,25 +4,32 @@
 //! `state/calendar` document in the same transaction. That document is what makes double booking impossible:
 //! simultaneous changes conflict on it, so one of them runs again and sees the other.
 
-use std::time::Duration as StdDuration;
+use std::time::{Duration as StdDuration, SystemTime};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, NaiveTime, Utc};
 use firestore::{
-    FirestoreConsistencySelector, FirestoreDb, FirestoreDbOptions, FirestoreResult, FirestoreTransaction,
-    FirestoreTransactionMode, FirestoreTransactionOptions, errors::FirestoreError, path,
+    FirestoreConsistencySelector, FirestoreDb, FirestoreDbOptions, FirestoreResult, FirestoreTimestamp,
+    FirestoreTransaction, FirestoreTransactionMode, FirestoreTransactionOptions, errors::FirestoreError, path,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use crate::{
+    admin::Hours,
     bookings::Booking,
     error::{ApiError, ApiResult},
 };
 
 const STATE: &str = "state";
 const CALENDAR: &str = "calendar";
+const HOURS: &str = "hours";
+const TIME_OFF: &str = "time_off";
 const BOOKINGS: &str = "bookings";
 const NOTIFICATIONS: &str = "notifications";
+const SESSIONS: &str = "admin_sessions";
+
+/// How long one sender has for a message before another may try.
+const LEASE_MINUTES: i64 = 5;
 
 const MAX_TRANSACTION_ATTEMPTS: u32 = 10;
 
@@ -75,6 +82,32 @@ pub struct Busy {
 #[derive(Default, Serialize, Deserialize)]
 struct Calendar {
     visits: Vec<Busy>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Week {
+    hours: Vec<Hours>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TimeOff {
+    pub id: Uuid,
+    #[serde(with = "timestamp")]
+    pub starts_at: DateTime<Utc>,
+    #[serde(with = "timestamp")]
+    pub ends_at: DateTime<Utc>,
+    pub note: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct TimeOffList {
+    entries: Vec<TimeOff>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Session {
+    #[serde(with = "timestamp")]
+    expires_at: DateTime<Utc>,
 }
 
 /// An e-mail or SMS to send, saved together with the booking change it describes.
@@ -205,6 +238,229 @@ impl Store {
         })
         .await
     }
+
+    pub async fn booking_by_token(&self, token: Uuid) -> ApiResult<Option<Booking>> {
+        let found: Vec<Booking> = self
+            .db
+            .fluent()
+            .select()
+            .from(BOOKINGS)
+            .filter(|q| q.field(path!(Booking::manage_token)).eq(token.to_string()))
+            .limit(1)
+            .obj()
+            .query()
+            .await?;
+        Ok(found.into_iter().next())
+    }
+
+    /// Confirmed future visits of one client.
+    pub async fn upcoming_for_email(&self, email: &str) -> ApiResult<usize> {
+        let found: Vec<Booking> = self
+            .db
+            .fluent()
+            .select()
+            .from(BOOKINGS)
+            .filter(|q| {
+                q.for_all([
+                    q.field(path!(Booking::email_key)).eq(email.to_lowercase()),
+                    q.field(path!(Booking::status)).eq("confirmed"),
+                    q.field(path!(Booking::starts_at)).greater_than(stamp(Utc::now())?),
+                ])
+            })
+            .obj()
+            .query()
+            .await?;
+        Ok(found.len())
+    }
+
+    /// Confirmed visits that are not over yet, the nearest first.
+    pub async fn upcoming_bookings(&self) -> ApiResult<Vec<Booking>> {
+        let mut found: Vec<Booking> = self
+            .db
+            .fluent()
+            .select()
+            .from(BOOKINGS)
+            .filter(|q| {
+                q.for_all([
+                    q.field(path!(Booking::status)).eq("confirmed"),
+                    q.field(path!(Booking::ends_at)).greater_than(stamp(Utc::now())?),
+                ])
+            })
+            .obj()
+            .query()
+            .await?;
+        found.sort_by_key(|b| b.starts_at);
+        Ok(found)
+    }
+
+    /// Weekly opening hours by day and time; the defaults until the practice saves its own.
+    pub async fn hours(&self) -> ApiResult<Vec<Hours>> {
+        let mut hours = match get::<Week>(&self.db, STATE, HOURS).await? {
+            Some(week) => week.hours,
+            None => default_hours(),
+        };
+        hours.sort_by_key(|h| (h.weekday, h.start_time));
+        Ok(hours)
+    }
+
+    pub async fn put_hours(&self, hours: Vec<Hours>) -> ApiResult<()> {
+        self.set(STATE, HOURS, &Week { hours }).await
+    }
+
+    /// All time off, the earliest first.
+    pub async fn time_off(&self) -> ApiResult<Vec<TimeOff>> {
+        let mut entries = time_off(&self.db).await?.entries;
+        entries.sort_by_key(|e| e.starts_at);
+        Ok(entries)
+    }
+
+    pub async fn add_time_off(&self, entry: TimeOff) -> ApiResult<()> {
+        self.transaction(async |db, tx| {
+            let mut list = time_off(db).await?;
+            list.entries.push(entry.clone());
+            Ok(put(db, tx, STATE, TIME_OFF, &list)?)
+        })
+        .await
+    }
+
+    pub async fn delete_time_off(&self, id: Uuid) -> ApiResult<()> {
+        self.transaction(async |db, tx| {
+            let mut list = time_off(db).await?;
+            list.entries.retain(|e| e.id != id);
+            Ok(put(db, tx, STATE, TIME_OFF, &list)?)
+        })
+        .await
+    }
+
+    /// Also deletes expired sessions.
+    pub async fn add_session(&self, token_hash: &[u8], expires_at: DateTime<Utc>) -> ApiResult<()> {
+        let expired = self
+            .db
+            .fluent()
+            .select()
+            .from(SESSIONS)
+            .filter(|q| q.field(path!(Session::expires_at)).less_than_or_equal(stamp(Utc::now())?))
+            .query()
+            .await?;
+        for session in expired {
+            if let Some((_, id)) = session.name.rsplit_once('/') {
+                self.db.fluent().delete().from(SESSIONS).document_id(id).execute().await?;
+            }
+        }
+        self.set(SESSIONS, &hex(token_hash), &Session { expires_at }).await
+    }
+
+    pub async fn session_valid(&self, token_hash: &[u8]) -> ApiResult<bool> {
+        let session: Option<Session> = get(&self.db, SESSIONS, &hex(token_hash)).await?;
+        Ok(session.is_some_and(|s| s.expires_at > Utc::now()))
+    }
+
+    pub async fn delete_session(&self, token_hash: &[u8]) -> ApiResult<()> {
+        Ok(self.db.fluent().delete().from(SESSIONS).document_id(hex(token_hash)).execute().await?)
+    }
+
+    /// Takes the oldest due message for sending. If the sender dies, it is due again after the lease.
+    pub async fn claim_due(&self) -> ApiResult<Option<Notification>> {
+        // Looking first without a transaction keeps the usual case, nothing to send, at one cheap query.
+        let candidates: Vec<Notification> = self
+            .db
+            .fluent()
+            .select()
+            .from(NOTIFICATIONS)
+            .filter(|q| {
+                q.for_all([
+                    q.field(path!(Notification::status)).is_in(["pending", "sending"]),
+                    q.field(path!(Notification::send_at)).less_than_or_equal(stamp(Utc::now())?),
+                ])
+            })
+            .order(|o| o.fields([o.field(path!(Notification::send_at)).asc()]))
+            .limit(10)
+            .obj()
+            .query()
+            .await?;
+        for candidate in candidates {
+            let id = candidate.id.to_string();
+            let claimed = self
+                .transaction(async |db, tx| {
+                    let now = Utc::now();
+                    let Some(mut message) = get::<Notification>(db, NOTIFICATIONS, &id).await? else { return Ok(None) };
+                    if !["pending", "sending"].contains(&message.status.as_str()) || message.send_at > now {
+                        return Ok(None);
+                    }
+                    message.status = "sending".into();
+                    message.attempts += 1;
+                    message.send_at = now + Duration::minutes(LEASE_MINUTES);
+                    put(db, tx, NOTIFICATIONS, &id, &message)?;
+                    Ok(Some(message))
+                })
+                .await?;
+            if claimed.is_some() {
+                return Ok(claimed);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Saves the result of sending a claimed message.
+    pub async fn finish(&self, message: &Notification) -> ApiResult<()> {
+        self.set(NOTIFICATIONS, &message.id.to_string(), message).await
+    }
+
+    pub async fn bookings_with_failed_client_messages(&self) -> ApiResult<Vec<Uuid>> {
+        let failed: Vec<Notification> = self
+            .db
+            .fluent()
+            .select()
+            .from(NOTIFICATIONS)
+            .filter(|q| {
+                q.for_all([
+                    q.field(path!(Notification::status)).eq("failed"),
+                    q.field(path!(Notification::recipient)).eq("client"),
+                ])
+            })
+            .obj()
+            .query()
+            .await?;
+        let mut ids: Vec<Uuid> = failed.iter().map(|m| m.booking_id).collect();
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    }
+
+    async fn set<T: Serialize + DeserializeOwned + Sync + Send>(
+        &self,
+        collection: &str,
+        id: &str,
+        value: &T,
+    ) -> ApiResult<()> {
+        self.db.fluent().update().in_col(collection).document_id(id).object(value).execute::<T>().await?;
+        Ok(())
+    }
+}
+
+/// A query value; None only for times Firestore cannot represent.
+fn stamp(at: DateTime<Utc>) -> Option<FirestoreTimestamp> {
+    FirestoreTimestamp::try_from(SystemTime::from(at)).ok()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn default_hours() -> Vec<Hours> {
+    let time = |hour| NaiveTime::from_hms_opt(hour, 0, 0).unwrap_or_default();
+    [(1, 9, 15, "any"), (2, 12, 19, "any"), (3, 9, 15, "any"), (4, 12, 19, "any"), (5, 9, 13, "online")]
+        .map(|(weekday, from, to, mode)| Hours {
+            weekday,
+            start_time: time(from),
+            end_time: time(to),
+            mode: mode.into(),
+        })
+        .into()
+}
+
+async fn time_off(db: &FirestoreDb) -> FirestoreResult<TimeOffList> {
+    Ok(get(db, STATE, TIME_OFF).await?.unwrap_or_default())
 }
 
 async fn get<T: DeserializeOwned + Send>(db: &FirestoreDb, collection: &str, id: &str) -> FirestoreResult<Option<T>> {
