@@ -1,34 +1,37 @@
 ---
+import { m } from '../paraglide/messages.js';
 import Base from '../layouts/Base.astro';
 import services from '../../../content/services.json';
 
-const places = (s: (typeof services)[number]) =>
-  [s.onsite && 'w gabinecie', s.online && 'online'].filter(Boolean).join(' lub ');
+const places = (s: (typeof services)[number]) => {
+  if (s.onsite && s.online) return m['prices.both']();
+  return s.onsite ? m['prices.onsite']() : m['prices.online']();
+};
 ---
 
-<Base title="Cennik" description="Ceny i czas trwania konsultacji psychologicznych w gabinecie i online.">
+<Base title={m['prices.title']()} description={m['prices.description']()}>
   <div class="wrap">
     <div class="page-head">
-      <h1>Cennik</h1>
-      <p>Cena jest taka sama w gabinecie i online.</p>
+      <h1>{m['prices.title']()}</h1>
+      <p>{m['prices.intro']()}</p>
     </div>
     <table class="prices">
-      <thead><tr><th scope="col">Wizyta</th><th scope="col">Czas</th><th scope="col">Cena</th><td></td></tr></thead>
+      <thead><tr><th scope="col">{m['prices.visit']()}</th><th scope="col">{m['prices.time']()}</th><th scope="col">{m['prices.price']()}</th><td></td></tr></thead>
       <tbody>
         {services.map((s) => (
           <tr>
-            <th scope="row"><strong>{s.name}</strong>{s.description} <span class="muted">Dostępna {places(s)}.</span></th>
-            <td>{s.duration_min} minut</td>
-            <td class="price">{s.price_pln} zł</td>
-            <td><a class="button" href={`/rezerwacja/?service=${s.slug}`} aria-label={`Wybierz termin: ${s.name}`}>Wybierz termin</a></td>
+            <th scope="row"><strong>{s.name}</strong>{s.description} <span class="muted">{places(s)}</span></th>
+            <td>{m['common.minutes']({ minutes: s.duration_min })}</td>
+            <td class="price">{m['common.price']({ price: s.price_pln })}</td>
+            <td><a class="button" href={`/rezerwacja/?service=${s.slug}`} aria-label={m['prices.choose_service'](s)}>{m['prices.choose']()}</a></td>
           </tr>
         ))}
       </tbody>
     </table>
     <div class="notes">
-      <div><h2>Płatność</h2><p>[Uzupełnij: gotówka, karta, BLIK, przelew i kiedy zapłacić.]</p></div>
-      <div><h2>Zmiana terminu</h2><p>Bezpłatnie, najpóźniej 24 godziny przed wizytą, przez link z potwierdzenia.</p></div>
-      <div><h2>Rachunek</h2><p>[Uzupełnij: czy i jak wystawiasz rachunek lub fakturę.]</p></div>
+      <div><h2>{m['prices.payment_title']()}</h2><p>{m['prices.payment']()}</p></div>
+      <div><h2>{m['prices.change_title']()}</h2><p>{m['prices.change']()}</p></div>
+      <div><h2>{m['prices.receipt_title']()}</h2><p>{m['prices.receipt']()}</p></div>
     </div>
   </div>
 </Base>

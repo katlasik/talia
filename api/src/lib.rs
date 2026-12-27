@@ -24,6 +24,9 @@ use tower_http::{
 
 use crate::{config::Config, limit::Limiter, notify::Notifier, store::Store};
 
+// All text people see. Compiled in; api/tests/text.rs checks that every key exists.
+rust_i18n::i18n!("../content/text/api", fallback = "pl");
+
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,

@@ -7,6 +7,7 @@ use axum::{
     response::IntoResponse,
 };
 use chrono::{DateTime, Duration, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -58,7 +59,7 @@ impl FromRequestParts<AppState> for Admin {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        let denied = || ApiError::unauthorized("Zaloguj się, aby korzystać z panelu.");
+        let denied = || ApiError::unauthorized(t!("panel.sign_in"));
         let token = session_token(&parts.headers).ok_or_else(denied)?;
         let valid = state.store.session_valid(&hash(token)).await?;
         if valid { Ok(Admin) } else { Err(denied()) }
@@ -77,7 +78,7 @@ pub async fn login(
 ) -> ApiResult<impl IntoResponse> {
     state.limiter.check("login", &ip, 10)?;
     if !same_secret(&input.password, &state.cfg.admin_password) {
-        return Err(ApiError::unauthorized("Nieprawidłowe hasło."));
+        return Err(ApiError::unauthorized(t!("panel.wrong_password")));
     }
     // Two v4 UUIDs: 244 random bits from the operating system.
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
@@ -132,14 +133,14 @@ fn parse_local(state: &AppState, value: &str) -> ApiResult<DateTime<Utc>> {
         .ok()
         .and_then(|local| state.cfg.tz.from_local_datetime(&local).earliest())
         .map(|at| at.with_timezone(&Utc))
-        .ok_or_else(|| ApiError::invalid("Podaj datę i godzinę."))
+        .ok_or_else(|| ApiError::invalid(t!("panel.date_required")))
 }
 
 /// The practice may pick any future time, also outside opening hours and during time off.
 fn visit_time(state: &AppState, value: &str) -> ApiResult<DateTime<Utc>> {
     let at = parse_local(state, value)?;
     if at <= Utc::now() {
-        return Err(ApiError::invalid("Ten termin już minął. Wybierz późniejszy."));
+        return Err(ApiError::invalid(t!("panel.past")));
     }
     Ok(at)
 }
@@ -148,11 +149,8 @@ fn explain_overlap(state: &AppState, error: ApiError) -> ApiError {
     if error.code != "slot_taken" {
         return error;
     }
-    let message = format!(
-        "Ten termin nachodzi na inną wizytę albo na {} min przerwy między wizytami. Wybierz inny.",
-        state.cfg.buffer.num_minutes()
-    );
-    ApiError { message, ..error }
+    let message = t!("panel.overlap", minutes = state.cfg.buffer.num_minutes());
+    ApiError { message: message.into(), ..error }
 }
 
 #[derive(Deserialize)]
@@ -189,10 +187,10 @@ pub async fn create(
         sms_reminder: input.sms_reminder,
     };
     if client.note.chars().count() > 1000 {
-        return Err(ApiError::invalid("Notatka może mieć najwyżej 1000 znaków."));
+        return Err(ApiError::invalid(t!("panel.note_too_long")));
     }
     if client.sms_reminder && client.phone.is_empty() {
-        return Err(ApiError::invalid("Podaj telefon, żeby wysłać przypomnienie SMS-em."));
+        return Err(ApiError::invalid(t!("panel.sms_needs_phone")));
     }
     let service = find_service(&state.cfg, &input.service, input.mode)?;
     let booking = insert_booking(&state, service, input.mode, starts_at, client, By::Practice)
@@ -213,12 +211,14 @@ pub async fn reschedule(
     Json(input): Json<MoveVisit>,
 ) -> ApiResult<StatusCode> {
     let starts_at = visit_time(&state, &input.starts_at)?;
-    let booking =
-        state.store.booking(id).await?.filter(|b| b.status == "confirmed" && b.starts_at > Utc::now()).ok_or_else(
-            || ApiError::new(StatusCode::CONFLICT, "not_active", "Ta wizyta już się zaczęła lub jest odwołana."),
-        )?;
+    let booking = state
+        .store
+        .booking(id)
+        .await?
+        .filter(|b| b.status == "confirmed" && b.starts_at > Utc::now())
+        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "not_active", t!("errors.already_started")))?;
     if booking.starts_at == starts_at {
-        return Err(ApiError::invalid("To jest obecny termin wizyty. Wybierz inny."));
+        return Err(ApiError::invalid(t!("errors.same_time")));
     }
     move_booking(&state, &booking, starts_at, By::Practice).await.map_err(|e| explain_overlap(&state, e))?;
     Ok(StatusCode::NO_CONTENT)
@@ -260,14 +260,14 @@ pub async fn put_hours(
     Json(hours): Json<Vec<Hours>>,
 ) -> ApiResult<StatusCode> {
     if hours.len() > 50 {
-        return Err(ApiError::invalid("Zbyt wiele przedziałów godzin."));
+        return Err(ApiError::invalid(t!("panel.too_many_hours")));
     }
     for h in &hours {
         if !(1..=7).contains(&h.weekday) || !["onsite", "online", "any"].contains(&h.mode.as_str()) {
-            return Err(ApiError::invalid("Nieprawidłowy dzień lub forma wizyty."));
+            return Err(ApiError::invalid(t!("panel.invalid_hours")));
         }
         if h.start_time >= h.end_time {
-            return Err(ApiError::invalid("Godzina zakończenia musi być późniejsza niż rozpoczęcia."));
+            return Err(ApiError::invalid(t!("panel.hours_order")));
         }
     }
     state.store.put_hours(hours).await?;
@@ -306,7 +306,7 @@ pub async fn add_time_off(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let (from, to) = (parse_local(&state, &input.starts_at)?, parse_local(&state, &input.ends_at)?);
     if from >= to {
-        return Err(ApiError::invalid("Koniec przerwy musi być późniejszy niż początek."));
+        return Err(ApiError::invalid(t!("panel.time_off_order")));
     }
     let note: String = input.note.trim().chars().take(200).collect();
     state.store.add_time_off(TimeOff { id: Uuid::new_v4(), starts_at: from, ends_at: to, note }).await?;

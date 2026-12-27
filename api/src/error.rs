@@ -3,6 +3,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use rust_i18n::t;
 use serde_json::json;
 
 /// `code` is for the frontend, `message` is shown to people as is.
@@ -26,10 +27,10 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", message)
     }
     pub fn slot_taken() -> Self {
-        Self::new(StatusCode::CONFLICT, "slot_taken", "Ten termin jest już zajęty. Wybierz inny.")
+        Self::new(StatusCode::CONFLICT, "slot_taken", t!("errors.slot_taken"))
     }
     pub fn not_active() -> Self {
-        Self::new(StatusCode::CONFLICT, "not_active", "Ta wizyta już się odbyła lub jest odwołana.")
+        Self::new(StatusCode::CONFLICT, "not_active", t!("errors.not_active"))
     }
     pub fn unauthorized(message: impl Into<String>) -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "unauthorized", message)
@@ -47,11 +48,7 @@ impl std::error::Error for ApiError {}
 impl From<firestore::errors::FirestoreError> for ApiError {
     fn from(error: firestore::errors::FirestoreError) -> Self {
         tracing::error!(%error, "database error");
-        Self::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
-            "Coś nie działa po naszej stronie. Spróbuj za chwilę albo zadzwoń.",
-        )
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", t!("errors.internal"))
     }
 }
 

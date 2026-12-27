@@ -8,6 +8,7 @@ use axum::{
 };
 use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
 use lettre::Address;
+use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -75,14 +76,17 @@ pub fn local_time(cfg: &Config, at: DateTime<Utc>) -> String {
 }
 
 pub fn find_service<'a>(cfg: &'a Config, slug: &str, mode: Mode) -> ApiResult<&'a Service> {
-    let service =
-        cfg.services.iter().find(|s| s.slug == slug).ok_or_else(|| ApiError::not_found("Nie ma takiej usługi."))?;
+    let service = cfg
+        .services
+        .iter()
+        .find(|s| s.slug == slug)
+        .ok_or_else(|| ApiError::not_found(t!("errors.no_such_service")))?;
     let offered = match mode {
         Mode::Onsite => service.onsite,
         Mode::Online => service.online,
     };
     if !offered {
-        return Err(ApiError::invalid("Ta usługa nie jest dostępna w wybranej formie."));
+        return Err(ApiError::invalid(t!("errors.service_mode")));
     }
     Ok(service)
 }
@@ -210,7 +214,7 @@ pub struct NewBooking {
 pub fn clean_name(name: &str) -> ApiResult<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     if !(2..=100).contains(&name.chars().count()) {
-        return Err(ApiError::invalid("Podaj imię i nazwisko."));
+        return Err(ApiError::invalid(t!("errors.name")));
     }
     Ok(name)
 }
@@ -219,13 +223,13 @@ pub fn clean_email(email: &str) -> ApiResult<String> {
     let email = email.trim();
     match email.parse::<Address>() {
         Ok(address) if email.len() <= 254 && address.domain().contains('.') => Ok(email.to_owned()),
-        _ => Err(ApiError::invalid("Sprawdź adres e-mail, np. anna@example.com.")),
+        _ => Err(ApiError::invalid(t!("errors.email"))),
     }
 }
 
 /// Stores numbers as +48123123123; nine digits alone are taken as Polish.
 pub fn clean_phone(phone: &str) -> ApiResult<String> {
-    let error = || ApiError::invalid("Sprawdź numer telefonu, np. 600 700 800.");
+    let error = || ApiError::invalid(t!("errors.phone"));
     let compact: String = phone.chars().filter(|c| !c.is_whitespace() && !"-()".contains(*c)).collect();
     let (international, digits) = match compact.strip_prefix('+').or_else(|| compact.strip_prefix("00")) {
         Some(rest) => (true, rest),
@@ -249,27 +253,23 @@ pub async fn create(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     state.limiter.check("booking", &ip, 10)?;
     if !input.website.is_empty() {
-        return Err(ApiError::invalid("Nie udało się wysłać formularza."));
+        return Err(ApiError::invalid(t!("errors.form_rejected")));
     }
     let name = clean_name(&input.name)?;
     let email = clean_email(&input.email)?;
     let phone = clean_phone(&input.phone)?;
     let note = input.note.trim();
     if note.chars().count() > 1000 {
-        return Err(ApiError::invalid("Wiadomość może mieć najwyżej 1000 znaków."));
+        return Err(ApiError::invalid(t!("errors.note_too_long")));
     }
     if !input.consent {
-        return Err(ApiError::invalid("Potwierdź zapoznanie się z polityką prywatności."));
+        return Err(ApiError::invalid(t!("errors.consent")));
     }
 
     let service = find_service(&state.cfg, &input.service, input.mode)?;
     let upcoming = state.store.upcoming_for_email(&email).await?;
     if upcoming >= MAX_UPCOMING_PER_EMAIL {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "too_many",
-            "Na ten adres jest już zapisanych kilka wizyt. Kolejną umów telefonicznie.",
-        ));
+        return Err(ApiError::new(StatusCode::CONFLICT, "too_many", t!("errors.too_many")));
     }
     ensure_open(&state, service.duration_min, input.mode, input.starts_at, None).await?;
 
@@ -334,11 +334,7 @@ pub async fn insert_booking(
 }
 
 async fn by_token(state: &AppState, token: Uuid) -> ApiResult<Booking> {
-    state
-        .store
-        .booking_by_token(token)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Nie znaleźliśmy tej wizyty. Sprawdź, czy link jest pełny."))
+    state.store.booking_by_token(token).await?.ok_or_else(|| ApiError::not_found(t!("errors.visit_not_found")))
 }
 
 fn visit_json(cfg: &Config, booking: &Booking) -> Value {
@@ -366,11 +362,7 @@ fn ensure_changeable(cfg: &Config, booking: &Booking) -> ApiResult<()> {
     if can_change(cfg, booking) {
         return Ok(());
     }
-    Err(ApiError::new(
-        StatusCode::CONFLICT,
-        "too_late",
-        "Tej wizyty nie można już zmienić online. Zadzwoń do gabinetu.",
-    ))
+    Err(ApiError::new(StatusCode::CONFLICT, "too_late", t!("errors.too_late")))
 }
 
 pub async fn visit(State(state): State<AppState>, Path(token): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -410,7 +402,7 @@ pub async fn reschedule(
     let booking = by_token(&state, token).await?;
     ensure_changeable(&state.cfg, &booking)?;
     if booking.starts_at == input.starts_at {
-        return Err(ApiError::invalid("To jest obecny termin wizyty. Wybierz inny."));
+        return Err(ApiError::invalid(t!("errors.same_time")));
     }
     let duration = booking.ends_at - booking.starts_at;
     let mode = if booking.mode == "online" { Mode::Online } else { Mode::Onsite };
@@ -425,11 +417,7 @@ pub async fn move_booking(state: &AppState, booking: &Booking, starts_at: DateTi
     let change = |mut booking: Booking| {
         // Matching the old time as well makes two simultaneous moves safe.
         if booking.status != "confirmed" || booking.starts_at != old_start {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "changed",
-                "Ta wizyta właśnie się zmieniła. Odśwież stronę.",
-            ));
+            return Err(ApiError::new(StatusCode::CONFLICT, "changed", t!("errors.changed")));
         }
         booking.ends_at = starts_at + (booking.ends_at - booking.starts_at);
         booking.starts_at = starts_at;
@@ -496,13 +484,13 @@ pub async fn contact(
     let email = clean_email(&input.email)?;
     let message = input.message.trim();
     if !(5..=3000).contains(&message.chars().count()) {
-        return Err(ApiError::invalid("Napisz wiadomość (od 5 do 3000 znaków)."));
+        return Err(ApiError::invalid(t!("errors.contact_message")));
     }
     if !input.consent {
-        return Err(ApiError::invalid("Potwierdź zapoznanie się z polityką prywatności."));
+        return Err(ApiError::invalid(t!("errors.consent")));
     }
     if !input.website.is_empty() {
-        return Err(ApiError::invalid("Nie udało się wysłać formularza."));
+        return Err(ApiError::invalid(t!("errors.form_rejected")));
     }
     let sent = state.notifier.send_contact(&name, &email, message).await;
     if let Err(error) = sent {
@@ -510,7 +498,7 @@ pub async fn contact(
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "mail_unavailable",
-            format!("Wiadomość nie została wysłana. Zadzwoń: {}.", state.cfg.site.phone),
+            t!("errors.contact_not_sent", phone = state.cfg.site.phone),
         ));
     }
     Ok(StatusCode::NO_CONTENT)

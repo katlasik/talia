@@ -1,78 +1,80 @@
 ---
+import { m } from '../paraglide/messages.js';
 import Base from '../layouts/Base.astro';
+import Text from '../layouts/Text.astro';
 import site from '../../../content/site.json';
 import services from '../../../content/services.json';
 
 const first = services[0];
 const topics = [
-  'lęk i ciągłe napięcie',
-  'obniżony nastrój, brak sił',
-  'kryzys w związku lub rozstanie',
-  'żałoba i strata',
-  'wypalenie, stres w pracy',
-  'trudne relacje w rodzinie',
-  'niska samoocena',
-  'duża zmiana w życiu',
+  m['home.topic_1'](),
+  m['home.topic_2'](),
+  m['home.topic_3'](),
+  m['home.topic_4'](),
+  m['home.topic_5'](),
+  m['home.topic_6'](),
+  m['home.topic_7'](),
+  m['home.topic_8'](),
 ];
 ---
 
 <Base
   title={site.practice}
-  description={`${site.person}, ${site.title}. Konsultacje w gabinecie (${site.city}) i online. Sprawdź wolne terminy i umów wizytę.`}
+  description={m['home.description'](site)}
 >
   <div class="wrap hero">
     <div>
-      <h1>Rozmowa z&nbsp;psychologiem, w&nbsp;gabinecie lub online</h1>
+      <h1>{m['home.title']()}</h1>
       <p class="lead">
-        {site.person}, {site.title}. Pomagam dorosłym, parom i rodzicom zrozumieć, co się dzieje, i ustalić, co można z tym zrobić.
+        {m['home.lead'](site)}
       </p>
       <dl class="facts">
-        <div><dt>Gabinet</dt><dd>{site.street}, {site.city}</dd></div>
-        <div><dt>Online</dt><dd>rozmowa wideo w przeglądarce</dd></div>
-        <div><dt>Pierwsza wizyta</dt><dd>{first.duration_min} minut, {first.price_pln} zł (<a href="/cennik/">cały cennik</a>)</dd></div>
-        {site.reviewsUrl && <div><dt>Opinie</dt><dd><a href={site.reviewsUrl} rel="noopener">profil w serwisie ZnanyLekarz</a></dd></div>}
+        <div><dt>{m['home.fact_office']()}</dt><dd>{site.street}, {site.city}</dd></div>
+        <div><dt>{m['home.fact_online']()}</dt><dd>{m['common.video_call']()}</dd></div>
+        <div><dt>{m['home.fact_first']()}</dt><dd><Text parts={m['home.fact_first_text'].parts({ minutes: first.duration_min, price: first.price_pln })} /></dd></div>
+        {site.reviewsUrl && <div><dt>{m['home.fact_reviews']()}</dt><dd><a href={site.reviewsUrl} rel="noopener">{m['home.reviews_link']()}</a></dd></div>}
       </dl>
     </div>
     <div class="calendar" data-service={first.slug}>
-      <h2>Wolne terminy pierwszej wizyty</h2>
-      <div class="switch" role="radiogroup" aria-label="Forma wizyty">
-        <label><input type="radio" name="mode" value="onsite" checked /><span>W gabinecie</span></label>
-        <label><input type="radio" name="mode" value="online" /><span>Online</span></label>
+      <h2>{m['home.calendar_title']()}</h2>
+      <div class="switch" role="radiogroup" aria-label={m['common.mode']()}>
+        <label><input type="radio" name="mode" value="onsite" checked /><span>{m['common.onsite_title']()}</span></label>
+        <label><input type="radio" name="mode" value="online" /><span>{m['common.online_title']()}</span></label>
       </div>
       <div class="cal-body" id="calendar"></div>
-      <noscript>Kalendarz wymaga JavaScriptu. Wizytę umówisz też telefonicznie: {site.phone}.</noscript>
+      <noscript>{m['common.noscript'](site)}</noscript>
     </div>
   </div>
 
   <section class="wrap split">
-    <h2>Z czym można przyjść</h2>
+    <h2>{m['home.topics_title']()}</h2>
     <div class="stack">
       <ul class="topics">{topics.map((topic) => <li>{topic}</li>)}</ul>
-      <p class="muted">Nie musisz umieć tego nazwać. Wystarczy, że coś Ci doskwiera i chcesz o tym porozmawiać.</p>
+      <p class="muted">{m['home.topics_note']()}</p>
     </div>
   </section>
 
   <section class="wrap split">
-    <h2>Jak wygląda początek</h2>
+    <h2>{m['home.steps_title']()}</h2>
     <ol class="steps">
-      <li><div><h3>Wybierasz termin</h3><p>Rezerwacja trwa około minuty i nie wymaga zakładania konta.</p></div></li>
-      <li><div><h3>Rozmawiamy</h3><p>Opowiadasz, co się dzieje, w swoim tempie. Możesz zadać każde pytanie i nie odpowiadać na te, na które nie chcesz.</p></div></li>
-      <li><div><h3>Ustalamy, co dalej</h3><p>Czasem wystarczy jedno spotkanie. Czasem lepsze będą kolejne albo inny specjalista, na przykład psychiatra.</p></div></li>
+      <li><div><h3>{m['home.step_1_title']()}</h3><p>{m['home.step_1']()}</p></div></li>
+      <li><div><h3>{m['home.step_2_title']()}</h3><p>{m['home.step_2']()}</p></div></li>
+      <li><div><h3>{m['home.step_3_title']()}</h3><p>{m['home.step_3']()}</p></div></li>
     </ol>
   </section>
 
   <section class="modes">
     <div class="wrap">
-      <h2>W gabinecie czy online?</h2>
+      <h2>{m['home.modes_title']()}</h2>
       <div>
-        <h3>W gabinecie</h3>
-        <p>Dobra, gdy chcesz wyjść z domu i mieć pewność, że nikt nie przeszkodzi. {site.street}, {site.city}.</p>
-        <a href="/kontakt/">Zobacz dojazd</a>
+        <h3>{m['common.onsite_title']()}</h3>
+        <p>{m['home.mode_onsite'](site)}</p>
+        <a href="/kontakt/">{m['home.mode_onsite_link']()}</a>
       </div>
       <div>
-        <h3>Online</h3>
-        <p>Potrzebujesz spokojnego miejsca, kamery i słuchawek. Link do rozmowy dostaniesz od razu po rezerwacji.</p>
-        <a href="/rezerwacja/?mode=online">Umów wizytę online</a>
+        <h3>{m['common.online_title']()}</h3>
+        <p>{m['home.mode_online']()}</p>
+        <a href="/rezerwacja/?mode=online">{m['home.mode_online_link']()}</a>
       </div>
     </div>
   </section>
@@ -80,29 +82,29 @@ const topics = [
   <section class="wrap split" id="o-mnie">
     <h2>{site.person}</h2>
     <div>
-      <p>[Uzupełnij: dwa, trzy zdania o sposobie pracy i o tym, z kim pracujesz najczęściej.]</p>
+      <p>{m['home.about']()}</p>
       <ul class="credentials">{site.credentials.map((item) => <li>{item}</li>)}</ul>
     </div>
   </section>
 
   <section class="wrap split">
-    <h2>Częste pytania</h2>
+    <h2>{m['home.faq_title']()}</h2>
     <div>
       <details>
-        <summary>Czy to, co powiem, zostaje między nami?</summary>
-        <p>Tak. Psychologa obowiązuje tajemnica zawodowa. Wyjątki określa prawo i dotyczą między innymi sytuacji, w której poważnie zagrożone jest czyjeś zdrowie lub życie.</p>
+        <summary>{m['home.question_1']()}</summary>
+        <p>{m['home.answer_1']()}</p>
       </details>
       <details>
-        <summary>Jak zmienić lub odwołać wizytę?</summary>
-        <p>W potwierdzeniu znajdziesz link do swojej wizyty. Zmienisz ją tam samodzielnie najpóźniej 24 godziny przed terminem. Później zadzwoń.</p>
+        <summary>{m['home.question_2']()}</summary>
+        <p>{m['home.answer_2']()}</p>
       </details>
       <details>
-        <summary>Czym różni się psycholog od psychiatry?</summary>
-        <p>Psychiatra jest lekarzem: stawia diagnozę medyczną i może przepisać leki. Psycholog pracuje rozmową i narzędziami psychologicznymi, a leków nie przepisuje.</p>
+        <summary>{m['home.question_3']()}</summary>
+        <p>{m['home.answer_3']()}</p>
       </details>
       <details>
-        <summary>Czy dostanę przypomnienie?</summary>
-        <p>E-mail przychodzi dwa dni przed wizytą. Jeśli zaznaczysz to przy rezerwacji, dzień wcześniej dostaniesz też SMS. Nie piszemy w nim, czego dotyczy wizyta.</p>
+        <summary>{m['home.question_4']()}</summary>
+        <p>{m['home.answer_4']()}</p>
       </details>
     </div>
   </section>

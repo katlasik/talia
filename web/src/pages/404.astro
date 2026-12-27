@@ -1,10 +1,12 @@
 ---
+import { m } from '../paraglide/messages.js';
 import Base from '../layouts/Base.astro';
+import Text from '../layouts/Text.astro';
 ---
 
-<Base title="Nie ma takiej strony" noindex>
+<Base title={m['not_found.title']()} noindex>
   <div class="wrap page-head">
-    <h1>Nie ma takiej strony</h1>
-    <p>Link mógł się zmienić. Przejdź na <a href="/">stronę główną</a> albo od razu <a href="/rezerwacja/">umów wizytę</a>.</p>
+    <h1>{m['not_found.title']()}</h1>
+    <p><Text parts={m['not_found.text'].parts({})} /></p>
   </div>
 </Base>

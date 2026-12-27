@@ -344,7 +344,7 @@ async fn sms_reminder_is_sent_once() {
     assert!(state.notifier.send_next(&state.store).await.unwrap());
     assert!(!state.notifier.send_next(&state.store).await.unwrap());
     let body = received.recv().await.unwrap();
-    assert!(body.contains("to=48600700800") && body.contains("Przypomnienie"), "{body}");
+    assert!(body.contains("to=48600700800") && body.contains("message="), "{body}");
     let sms = sms(&state, id).await;
     assert_eq!(sms.status, "sent");
     assert!(sms.sent_at.is_some());

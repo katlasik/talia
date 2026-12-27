@@ -1,3 +1,6 @@
+import { m } from '../paraglide/messages.js';
+import { getLocale } from '../paraglide/runtime.js';
+
 export type Mode = 'onsite' | 'online';
 
 export class ApiError extends Error {
@@ -19,7 +22,7 @@ export async function request<T>(path: string, method = 'GET', body?: unknown): 
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError('Brak połączenia. Sprawdź internet i spróbuj ponownie.', 'offline', 0);
+    throw new ApiError(m['errors.offline'](), 'offline', 0);
   }
   const text = await response.text();
   let data: { message?: string; code?: string } | null = null;
@@ -30,7 +33,7 @@ export async function request<T>(path: string, method = 'GET', body?: unknown): 
   }
   if (!response.ok) {
     throw new ApiError(
-      data?.message ?? 'Coś nie działa po naszej stronie. Spróbuj za chwilę albo zadzwoń.',
+      data?.message ?? m['errors.server'](),
       data?.code ?? 'unknown',
       response.status,
     );
@@ -64,7 +67,7 @@ export function showMessage(box: HTMLElement, text: string, error = true) {
 }
 
 export const errorText = (error: unknown) =>
-  error instanceof ApiError ? error.message : 'Coś poszło nie tak. Odśwież stronę i spróbuj ponownie.';
+  error instanceof ApiError ? error.message : m['errors.unexpected']();
 
 /* Times come from the API as Polish local time, e.g. 2027-01-04T09:00:00+01:00.
    We read the date and hour as written, so a visitor's own time zone never shifts them. */
@@ -72,6 +75,6 @@ export const dateOf = (iso: string) => iso.slice(0, 10);
 export const hourOf = (iso: string) => iso.slice(11, 16);
 
 export function formatDate(date: string, options: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' }) {
-  return new Intl.DateTimeFormat('pl-PL', { ...options, timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`));
+  return new Intl.DateTimeFormat(getLocale(), { ...options, timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`));
 }
 export const formatSlot = (iso: string) => `${formatDate(dateOf(iso))}, ${hourOf(iso)}`;

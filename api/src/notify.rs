@@ -16,6 +16,7 @@ use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
     message::{Mailbox, header::ContentType},
 };
+use rust_i18n::t;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -34,22 +35,6 @@ const SMS_REMINDER_HOURS: i64 = 24;
 const MAX_ATTEMPTS: i32 = 6;
 /// One delivery can take 20 seconds and the scheduler waits 60 for an answer, so no new one starts after this.
 const SEND_DUE_LIMIT: StdDuration = StdDuration::from_secs(30);
-
-const WEEKDAYS: [&str; 7] = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
-const MONTHS: [&str; 12] = [
-    "stycznia",
-    "lutego",
-    "marca",
-    "kwietnia",
-    "maja",
-    "czerwca",
-    "lipca",
-    "sierpnia",
-    "września",
-    "października",
-    "listopada",
-    "grudnia",
-];
 
 fn message(booking: &Booking, (recipient, channel, kind): (&str, &str, &str), send_at: DateTime<Utc>) -> Notification {
     Notification {
@@ -135,7 +120,7 @@ impl Notifier {
         let to = self.cfg.practice_email.as_deref().context("PRACTICE_EMAIL is not configured")?.parse()?;
         let reply_to = Mailbox::new(Some(name.to_owned()), email.parse()?);
         let body = format!("{message}\n\n{name}\n{email}\n");
-        self.send_mail(to, Some(reply_to), "Wiadomość ze strony", body).await
+        self.send_mail(to, Some(reply_to), &t!("practice_mail.contact_subject"), body).await
     }
 
     async fn send_sms(&self, to: &str, text: &str) -> Result<()> {
@@ -234,11 +219,11 @@ impl Notifier {
 
 /// Called every minute by Cloud Scheduler.
 pub async fn send_due(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let Some(expected) = &state.cfg.worker_token else { return Err(ApiError::not_found("Nie ma takiego adresu.")) };
+    let Some(expected) = &state.cfg.worker_token else { return Err(ApiError::not_found(t!("errors.no_such_address"))) };
     let given =
         headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
     if !given.is_some_and(|given| same_secret(given, expected)) {
-        return Err(ApiError::unauthorized("Brak dostępu."));
+        return Err(ApiError::unauthorized(t!("errors.no_access")));
     }
     let started = Instant::now();
     let mut processed = 0;
@@ -248,11 +233,7 @@ pub async fn send_due(State(state): State<AppState>, headers: HeaderMap) -> ApiR
             Ok(false) => break,
             Err(error) => {
                 tracing::error!(%error, "sending due messages");
-                return Err(ApiError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal",
-                    "Nie udało się wysłać wiadomości.",
-                ));
+                return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", t!("errors.sending_failed")));
             }
         }
     }
@@ -261,29 +242,30 @@ pub async fn send_due(State(state): State<AppState>, headers: HeaderMap) -> ApiR
 
 fn long_date(cfg: &Config, at: DateTime<Utc>) -> String {
     let at = at.with_timezone(&cfg.tz);
-    format!(
-        "{}, {} {} {}, godz. {}",
-        WEEKDAYS[at.weekday().num_days_from_monday() as usize],
-        at.day(),
-        MONTHS[at.month0() as usize],
-        at.year(),
-        at.format("%H:%M")
+    t!(
+        "dates.full",
+        weekday = t!(format!("dates.weekdays.{}", at.weekday().number_from_monday())),
+        day = at.day(),
+        month = t!(format!("dates.months.{}", at.month())),
+        year = at.year(),
+        time = at.format("%H:%M")
     )
+    .into()
 }
 
 /// No Polish letters (fits one SMS) and no mention of what the visit is for:
 /// the text can show up on a locked screen.
 fn sms_text(cfg: &Config, booking: &Booking) -> String {
     let at = booking.starts_at.with_timezone(&cfg.tz);
-    let place = if booking.mode == "online" { "online, link w e-mailu".to_owned() } else { plain(&cfg.site.street) };
-    format!(
-        "Przypomnienie: wizyta {} o {}, {}. {}, tel. {}",
-        at.format("%d.%m"),
-        at.format("%H:%M"),
-        place,
-        plain(&cfg.site.practice),
-        cfg.site.phone.replace(' ', "")
-    )
+    let place = if booking.mode == "online" { t!("sms.online") } else { cfg.site.street.as_str().into() };
+    plain(&t!(
+        "sms.reminder",
+        date = at.format("%d.%m"),
+        time = at.format("%H:%M"),
+        place = place,
+        practice = cfg.site.practice,
+        phone = cfg.site.phone.replace(' ', "")
+    ))
 }
 
 fn plain(text: &str) -> String {
@@ -313,73 +295,187 @@ fn plain(text: &str) -> String {
 fn details(cfg: &Config, booking: &Booking) -> String {
     let site = &cfg.site;
     let place = match &booking.meeting_url {
-        Some(url) => format!("online, link do rozmowy: {url}"),
+        Some(url) => t!("visit.online", url = url).into(),
         None => format!("{}, {} {}", site.street, site.postcode, site.city),
     };
-    format!(
-        "Termin: {}\nRodzaj: {}\nMiejsce: {}\nCena: {} zł",
-        long_date(cfg, booking.starts_at),
-        booking.service_name,
-        place,
-        booking.price_pln
+    t!(
+        "visit.details",
+        when = long_date(cfg, booking.starts_at),
+        service = booking.service_name,
+        place = place,
+        price = booking.price_pln
     )
+    .into()
 }
 
 fn client_mail(cfg: &Config, booking: &Booking, kind: &str) -> (String, String) {
     let when = long_date(cfg, booking.starts_at);
-    let practice = &cfg.site.practice;
-    let signature = format!("{practice}\ntel. {}", cfg.site.phone);
+    let (practice, phone) = (&cfg.site.practice, &cfg.site.phone);
     if kind == "cancelled" {
         let intro = if booking.cancelled_by.as_deref() == Some("practice") {
-            "Gabinet musiał odwołać Twoją wizytę:"
+            t!("client_mail.cancelled.by_practice")
         } else {
-            "Potwierdzamy odwołanie wizyty:"
+            t!("client_mail.cancelled.by_client")
         };
+        let link = format!("{}/rezerwacja/", cfg.public_url);
         return (
-            format!("Wizyta odwołana: {when}"),
-            format!(
-                "Dzień dobry,\n\n{intro}\n{when}\n\nNowy termin możesz wybrać tutaj:\n{}/rezerwacja/\n\n{signature}\n",
-                cfg.public_url
-            ),
+            t!("client_mail.cancelled.subject", when = when).into(),
+            t!(
+                "client_mail.cancelled.body",
+                intro = intro,
+                when = when,
+                link = link,
+                practice = practice,
+                phone = phone
+            )
+            .into(),
         );
     }
     let (subject, intro) = match kind {
-        "rescheduled" => (format!("Nowy termin wizyty: {when}"), "Termin Twojej wizyty został zmieniony."),
-        "reminder" => (format!("Przypomnienie o wizycie: {when}"), "Przypominamy o zbliżającej się wizycie."),
-        _ => (format!("Wizyta potwierdzona: {when}"), "Twoja wizyta jest umówiona."),
+        "rescheduled" => (t!("client_mail.rescheduled.subject", when = when), t!("client_mail.rescheduled.intro")),
+        "reminder" => (t!("client_mail.reminder.subject", when = when), t!("client_mail.reminder.intro")),
+        _ => (t!("client_mail.confirmed.subject", when = when), t!("client_mail.confirmed.intro")),
     };
-    let body = format!(
-        "Dzień dobry,\n\n{intro}\n\n{}\n\nTermin możesz zmienić lub odwołać najpóźniej {} godz. przed wizytą:\n{}/wizyta/#{}\n\n{signature}\n",
-        details(cfg, booking),
-        cfg.change_limit.num_hours(),
-        cfg.public_url,
-        booking.manage_token
+    let body = t!(
+        "client_mail.body",
+        intro = intro,
+        details = details(cfg, booking),
+        hours = cfg.change_limit.num_hours(),
+        link = format!("{}/wizyta/#{}", cfg.public_url, booking.manage_token),
+        practice = practice,
+        phone = phone
     );
-    (subject, body)
+    (subject.into(), body.into())
 }
 
 /// Visits added in the panel may lack contact details.
-fn or_dash(text: &str) -> &str {
-    if text.is_empty() { "brak" } else { text }
+fn or_dash(text: &str) -> String {
+    if text.is_empty() { t!("practice_mail.no_contact").into() } else { text.to_owned() }
 }
 
 fn practice_mail(cfg: &Config, booking: &Booking, kind: &str) -> (String, String) {
-    let when = long_date(cfg, booking.starts_at);
     let label = match kind {
-        "cancelled" => "Odwołana wizyta",
-        "rescheduled" => "Zmiana terminu",
-        _ => "Nowa wizyta",
+        "cancelled" => t!("practice_mail.cancelled"),
+        "rescheduled" => t!("practice_mail.rescheduled"),
+        _ => t!("practice_mail.confirmed"),
     };
     // The client's note stays in the panel, so it is not copied into a mailbox.
     let note =
-        if booking.client_note.is_empty() { "" } else { "\nKlient zostawił wiadomość, przeczytasz ją w panelu.\n" };
-    let body = format!(
-        "{label}\n\n{}\n\nKlient: {}\nTelefon: {}\nE-mail: {}\n{note}\nPanel: {}/panel/\n",
-        details(cfg, booking),
-        booking.client_name,
-        or_dash(&booking.client_phone),
-        or_dash(&booking.client_email),
-        cfg.public_url
+        if booking.client_note.is_empty() { String::new() } else { format!("\n{}\n", t!("practice_mail.has_note")) };
+    let body = t!(
+        "practice_mail.body",
+        label = label,
+        details = details(cfg, booking),
+        name = booking.client_name,
+        phone = or_dash(&booking.client_phone),
+        email = or_dash(&booking.client_email),
+        note = note,
+        link = format!("{}/panel/", cfg.public_url)
     );
-    (format!("{label}: {when}"), body)
+    (t!("practice_mail.subject", label = label, when = long_date(cfg, booking.starts_at)).into(), body.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> Config {
+        let (site, services) = Config::content().unwrap();
+        Config {
+            site,
+            services,
+            public_url: "https://talia.example".into(),
+            tz: chrono_tz::Europe::Warsaw,
+            buffer: Duration::minutes(10),
+            min_notice: Duration::hours(12),
+            change_limit: Duration::hours(24),
+            horizon_days: 60,
+            meeting_base_url: "https://meet.example/".into(),
+            admin_password: "secret".into(),
+            practice_email: None,
+            smtp: None,
+            sms: None,
+            trust_proxy: false,
+            worker_token: None,
+        }
+    }
+
+    fn visit() -> Booking {
+        let starts_at: DateTime<Utc> = "2027-01-05T08:00:00Z".parse().unwrap();
+        Booking {
+            id: Uuid::nil(),
+            manage_token: Uuid::nil(),
+            service_slug: "pierwsza-konsultacja".into(),
+            service_name: "Pierwsza konsultacja".into(),
+            price_pln: 200,
+            mode: "onsite".into(),
+            starts_at,
+            ends_at: starts_at + Duration::minutes(50),
+            blocked_until: starts_at + Duration::minutes(60),
+            status: "confirmed".into(),
+            cancelled_by: None,
+            client_name: "Anna Nowak".into(),
+            client_email: "anna@example.com".into(),
+            email_key: "anna@example.com".into(),
+            client_phone: String::new(),
+            client_note: "a private matter".into(),
+            sms_reminder: true,
+            meeting_url: None,
+        }
+    }
+
+    // The wording belongs to content/text/api, so these tests look only at the facts in it.
+
+    fn assert_has(text: &str, facts: &[&str]) {
+        for fact in facts {
+            assert!(text.contains(fact), "no {fact:?} in: {text}");
+        }
+        assert!(!text.contains("%{"), "unfilled: {text}");
+    }
+
+    #[test]
+    fn client_mails_tell_when_where_and_how_to_change() {
+        let cfg = config();
+        let mut subjects = std::collections::HashSet::new();
+        for kind in ["confirmed", "rescheduled", "reminder"] {
+            let (subject, body) = client_mail(&cfg, &visit(), kind);
+            assert_has(&subject, &["5", "2027", "09:00"]);
+            let link = "https://talia.example/wizyta/#00000000-0000-0000-0000-000000000000";
+            assert_has(&body, &["09:00", "Pierwsza konsultacja", "200", "24", link]);
+            assert_has(&body, &[&cfg.site.street, &cfg.site.practice, &cfg.site.phone]);
+            subjects.insert(subject);
+        }
+        assert_eq!(subjects.len(), 3, "each kind has its own subject");
+        let online = Booking { meeting_url: Some("https://meet.example/x".into()), ..visit() };
+        assert_has(&client_mail(&cfg, &online, "confirmed").1, &["https://meet.example/x"]);
+    }
+
+    #[test]
+    fn cancellation_mail_tells_who_cancelled() {
+        let cfg = config();
+        let by = |who: &str| client_mail(&cfg, &Booking { cancelled_by: Some(who.into()), ..visit() }, "cancelled");
+        let (subject, body) = by("practice");
+        assert_has(&subject, &["5", "2027", "09:00"]);
+        assert_has(&body, &["09:00", "https://talia.example/rezerwacja/", &cfg.site.phone]);
+        assert_ne!(body, by("client").1);
+    }
+
+    #[test]
+    fn practice_mail_leaves_the_note_out() {
+        let (subject, body) = practice_mail(&config(), &visit(), "confirmed");
+        assert_has(&subject, &["5", "2027", "09:00"]);
+        assert_has(&body, &["Anna Nowak", "anna@example.com", "https://talia.example/panel/"]);
+        assert!(!body.contains(&visit().client_note), "{body}");
+        let quiet = Booking { client_note: String::new(), ..visit() };
+        assert_ne!(body, practice_mail(&config(), &quiet, "confirmed").1, "says that there is a note");
+    }
+
+    #[test]
+    fn sms_has_no_polish_letters() {
+        for mode in ["onsite", "online"] {
+            let text = sms_text(&config(), &Booking { mode: mode.into(), ..visit() });
+            assert_has(&text, &["05.01", "09:00", "+48000000000"]);
+            assert!(text.is_ascii(), "{text}");
+        }
+    }
 }

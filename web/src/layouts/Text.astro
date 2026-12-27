@@ -1,0 +1,19 @@
+---
+import type { MessagePart } from '../paraglide/runtime.js';
+
+/** A text with links: `{#link to=|/cennik/|}cennik{/link}`; `@new` opens the link in a new tab. */
+interface Props {
+  parts: MessagePart[];
+}
+const pieces: { text: string; href?: string; target?: string }[] = [];
+let link: { href?: string; target?: string } = {};
+for (const part of Astro.props.parts) {
+  if (part.type === 'text') pieces.push({ text: part.value, ...link });
+  else if (part.type === 'markup-start' && part.name === 'link') {
+    link = { href: String(part.options.to), target: part.attributes.new ? '_blank' : undefined };
+  } else if (part.type === 'markup-end') link = {};
+  else throw new Error(`Unknown markup in a text: ${part.name}`);
+}
+---
+
+{pieces.map(({ text, ...link }) => (link.href ? <a {...link}>{text}</a> : text))}

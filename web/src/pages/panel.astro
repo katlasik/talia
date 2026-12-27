@@ -1,60 +1,61 @@
 ---
+import { m } from '../paraglide/messages.js';
 import Base from '../layouts/Base.astro';
 import services from '../../../content/services.json';
 ---
 
-<Base title="Panel gabinetu" noindex>
+<Base title={m['panel.title']()} noindex>
   <div class="wrap panel">
-    <div class="page-head"><h1>Panel gabinetu</h1></div>
+    <div class="page-head"><h1>{m['panel.title']()}</h1></div>
     <form id="login" style="max-width: 24rem" class="stack" hidden>
-      <div class="field"><label for="password">Hasło</label><input id="password" name="password" type="password" autocomplete="current-password" required /></div>
-      <button class="button primary" type="submit">Zaloguj się</button>
+      <div class="field"><label for="password">{m['panel.password']()}</label><input id="password" name="password" type="password" autocomplete="current-password" required /></div>
+      <button class="button primary" type="submit">{m['panel.login']()}</button>
     </form>
     <p class="message" id="message" role="alert" hidden></p>
     <div id="content" hidden>
-      <div class="actions"><button class="button" type="button" id="logout">Wyloguj się</button></div>
+      <div class="actions"><button class="button" type="button" id="logout">{m['panel.logout']()}</button></div>
       <p class="message error" id="setup" style="margin-top: 1.5rem" hidden></p>
       <section>
-        <h2>Nadchodzące wizyty</h2>
-        <button class="button primary" type="button" id="show-add-visit" aria-expanded="false" aria-controls="add-visit">Dodaj wizytę</button>
+        <h2>{m['panel.upcoming']()}</h2>
+        <button class="button primary" type="button" id="show-add-visit" aria-expanded="false" aria-controls="add-visit">{m['panel.add_visit']()}</button>
         <form id="add-visit" class="stack" hidden>
           <div class="fields">
-            <div class="field"><label for="service">Rodzaj wizyty</label><select id="service" name="service">{services.map((s) => <option value={s.slug}>{s.name}, {s.duration_min} min</option>)}</select></div>
-            <div class="field"><label for="mode">Forma wizyty</label><select id="mode" name="mode"><option value="onsite">w gabinecie</option><option value="online">online</option></select></div>
+            <div class="field"><label for="service">{m['panel.service']()}</label><select id="service" name="service">{services.map((s) => <option value={s.slug}>{m['panel.service_option'](s)}</option>)}</select></div>
+            <div class="field"><label for="mode">{m['common.mode']()}</label><select id="mode" name="mode"><option value="onsite">{m['common.onsite']()}</option><option value="online">{m['common.online']()}</option></select></div>
           </div>
           <div class="calendar"><div class="cal-body" id="calendar"></div></div>
           <div class="fields">
-            <div class="field wide"><label for="starts-at">Termin</label><input id="starts-at" name="starts_at" type="datetime-local" required /><small>Wybierz godzinę w kalendarzu albo wpisz dowolną, także poza godzinami przyjęć.</small></div>
-            <div class="field wide"><label for="name">Imię i nazwisko</label><input id="name" name="name" autocomplete="off" required minlength="2" maxlength="100" /></div>
-            <div class="field"><label for="email">E-mail (nieobowiązkowo)</label><input id="email" name="email" type="email" autocomplete="off" maxlength="254" /><small>Wyślemy na niego potwierdzenie i przypomnienie.</small></div>
-            <div class="field"><label for="phone">Telefon (nieobowiązkowo)</label><input id="phone" name="phone" type="tel" autocomplete="off" maxlength="25" /></div>
-            <div class="field wide"><label for="visit-note">Notatka (tylko dla Ciebie)</label><textarea id="visit-note" name="note" rows="2" maxlength="1000"></textarea></div>
-            <label class="check wide"><input type="checkbox" name="sms_reminder" /><span>Przypomnij klientowi SMS-em dzień przed wizytą</span></label>
+            <div class="field wide"><label for="starts-at">{m['panel.time']()}</label><input id="starts-at" name="starts_at" type="datetime-local" required /><small>{m['panel.time_hint']()}</small></div>
+            <div class="field wide"><label for="name">{m['form.name']()}</label><input id="name" name="name" autocomplete="off" required minlength="2" maxlength="100" /></div>
+            <div class="field"><label for="email">{m['panel.email']()}</label><input id="email" name="email" type="email" autocomplete="off" maxlength="254" /><small>{m['panel.email_hint']()}</small></div>
+            <div class="field"><label for="phone">{m['panel.phone']()}</label><input id="phone" name="phone" type="tel" autocomplete="off" maxlength="25" /></div>
+            <div class="field wide"><label for="visit-note">{m['panel.note']()}</label><textarea id="visit-note" name="note" rows="2" maxlength="1000"></textarea></div>
+            <label class="check wide"><input type="checkbox" name="sms_reminder" /><span>{m['panel.sms']()}</span></label>
           </div>
           <div class="actions">
-            <button class="button primary" type="submit">Zapisz wizytę</button>
-            <button class="button" type="button" id="hide-add-visit">Anuluj</button>
+            <button class="button primary" type="submit">{m['panel.save_visit']()}</button>
+            <button class="button" type="button" id="hide-add-visit">{m['panel.close']()}</button>
           </div>
         </form>
         <div id="bookings"></div>
       </section>
       <section>
-        <h2>Przerwy i urlopy</h2>
+        <h2>{m['panel.time_off']()}</h2>
         <div id="time-off"></div>
         <form id="add-time-off" class="fields" style="margin-top: 1.5rem">
-          <div class="field"><label for="from">Od</label><input id="from" name="starts_at" type="datetime-local" required /></div>
-          <div class="field"><label for="to">Do</label><input id="to" name="ends_at" type="datetime-local" required /></div>
-          <div class="field wide"><label for="off-note">Opis (tylko dla Ciebie)</label><input id="off-note" name="note" maxlength="200" /></div>
-          <div class="wide"><button class="button" type="submit">Dodaj przerwę</button></div>
+          <div class="field"><label for="from">{m['panel.from']()}</label><input id="from" name="starts_at" type="datetime-local" required /></div>
+          <div class="field"><label for="to">{m['panel.to']()}</label><input id="to" name="ends_at" type="datetime-local" required /></div>
+          <div class="field wide"><label for="off-note">{m['panel.time_off_note']()}</label><input id="off-note" name="note" maxlength="200" /></div>
+          <div class="wide"><button class="button" type="submit">{m['panel.add_time_off']()}</button></div>
         </form>
       </section>
       <section>
-        <h2>Godziny przyjęć</h2>
+        <h2>{m['panel.hours']()}</h2>
         <form id="hours">
           <div id="hours-rows"></div>
           <div class="actions" style="margin-top: 1rem">
-            <button class="button" type="button" id="add-hours">Dodaj przedział</button>
-            <button class="button primary" type="submit">Zapisz godziny</button>
+            <button class="button" type="button" id="add-hours">{m['panel.add_hours']()}</button>
+            <button class="button primary" type="submit">{m['panel.save_hours']()}</button>
           </div>
         </form>
       </section>
@@ -63,6 +64,8 @@ import services from '../../../content/services.json';
 </Base>
 
 <script>
+  import { m } from '../paraglide/messages.js';
+  import { getLocale } from '../paraglide/runtime.js';
   import { ApiError, dateOf, el, errorText, find, formatDate, formatSlot, hourOf, request, showMessage, type Mode } from '../scripts/api';
 
   import { SlotCalendar } from '../scripts/calendar';
@@ -84,8 +87,12 @@ import services from '../../../content/services.json';
   interface Hours { weekday: number; start_time: string; end_time: string; mode: Mode | 'any' }
   interface TimeOff { id: string; starts_at: string; ends_at: string; note: string }
 
-  const WEEKDAYS = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
-  const MODES = { any: 'gabinet i online', onsite: 'tylko gabinet', online: 'tylko online' };
+  // 1 January 2024 was a Monday.
+  const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7].map((day) => {
+    const name = formatDate(`2024-01-0${day}`, { weekday: 'long' });
+    return name[0].toUpperCase() + name.slice(1);
+  });
+  const MODES = { any: m['panel.mode_any'](), onsite: m['panel.mode_onsite'](), online: m['panel.mode_online']() };
   const login = find<HTMLFormElement>('#login');
   const content = find('#content');
   const message = find('#message');
@@ -112,45 +119,49 @@ import services from '../../../content/services.json';
 
   async function loadBookings() {
     const data = await request<{ bookings: Appointment[]; mail_enabled: boolean; sms_enabled: boolean }>('/admin/bookings');
-    const off = [!data.mail_enabled && 'e-maile', !data.sms_enabled && 'SMS-y'].filter(Boolean).join(' i ');
+    const channels = [];
+    if (!data.mail_enabled) channels.push(m['panel.emails']());
+    if (!data.sms_enabled) channels.push(m['panel.text_messages']());
+    const off = new Intl.ListFormat(getLocale()).format(channels);
     const setup = find('#setup');
     setup.hidden = !off;
-    setup.textContent = `Wyłączone: ${off}. Klienci ich nie dostają, dopóki wysyłka nie zostanie skonfigurowana na serwerze.`;
+    setup.textContent = m['panel.sending_off']({ channels: off });
 
     const list = find('#bookings');
     list.replaceChildren();
-    if (!data.bookings.length) list.append(el('p', { className: 'muted' }, 'Nie ma umówionych wizyt.'));
+    if (!data.bookings.length) list.append(el('p', { className: 'muted' }, m['panel.no_visits']()));
     let day = '';
     for (const b of data.bookings) {
       if (dateOf(b.starts_at) !== day) {
         day = dateOf(b.starts_at);
         list.append(el('div', { className: 'day-group' }, el('h3', {}, formatDate(day))));
       }
-      const cancel = el('button', { type: 'button', className: 'button danger' }, 'Odwołaj');
+      const cancel = el('button', { type: 'button', className: 'button danger' }, m['panel.cancel']());
       cancel.onclick = () => {
-        if (!confirm(`Odwołać wizytę: ${b.name}, ${formatSlot(b.starts_at)}?${b.email ? ' Klient dostanie e-mail.' : ''}`)) return;
+        const visit = { name: b.name, when: formatSlot(b.starts_at) };
+        if (!confirm(b.email ? m['panel.confirm_cancel_email'](visit) : m['panel.confirm_cancel'](visit))) return;
         void attempt(async () => {
           await request(`/admin/bookings/${b.id}/cancel`, 'POST');
           await refreshVisits();
-          return 'Wizyta odwołana.';
+          return m['panel.cancelled']();
         });
       };
       const when = el('input', {
         type: 'datetime-local',
         value: b.starts_at.slice(0, 16),
         required: true,
-        attrs: { 'aria-label': 'Nowy termin' },
+        attrs: { 'aria-label': m['panel.new_time']() },
       });
-      const mover = el('form', { hidden: true }, when, el('button', { type: 'submit', className: 'button primary' }, 'Zapisz termin'));
+      const mover = el('form', { hidden: true }, when, el('button', { type: 'submit', className: 'button primary' }, m['panel.save_time']()));
       mover.onsubmit = (event) => {
         event.preventDefault();
         void attempt(async () => {
           await request(`/admin/bookings/${b.id}/reschedule`, 'POST', { starts_at: when.value });
           await refreshVisits();
-          return b.email ? 'Termin zmieniony. Klient dostanie e-mail.' : 'Termin zmieniony.';
+          return b.email ? m['panel.moved_email']() : m['panel.moved']();
         });
       };
-      const move = el('button', { type: 'button', className: 'button', attrs: { 'aria-expanded': 'false' } }, 'Zmień termin');
+      const move = el('button', { type: 'button', className: 'button', attrs: { 'aria-expanded': 'false' } }, m['panel.move']());
       move.onclick = () => {
         mover.hidden = !mover.hidden;
         move.setAttribute('aria-expanded', String(!mover.hidden));
@@ -163,14 +174,14 @@ import services from '../../../content/services.json';
       const details = el(
         'div',
         {},
-        el('p', {}, el('strong', {}, b.name), `, ${b.service_name}, ${b.price_pln} zł`),
-        el('p', {}, ...(contact.length ? contact : ['Bez danych kontaktowych'])),
+        el('p', {}, el('strong', {}, b.name), m['panel.visit_details']({ service: b.service_name, price: b.price_pln })),
+        el('p', {}, ...(contact.length ? contact : [m['panel.no_contact']()])),
       );
       if (b.note) details.append(el('p', { className: 'muted' }, b.note));
-      if (b.message_failed) details.append(el('p', { className: 'warning' }, 'Nie udało się wysłać wiadomości do klienta. Zadzwoń.'));
+      if (b.message_failed) details.append(el('p', { className: 'warning' }, m['panel.message_failed']()));
       const place = b.meeting_url
-        ? el('a', { href: b.meeting_url, target: '_blank', rel: 'noopener noreferrer' }, 'online')
-        : 'gabinet';
+        ? el('a', { href: b.meeting_url, target: '_blank', rel: 'noopener noreferrer' }, m['common.online']())
+        : m['panel.office']();
       list.append(
         el(
           'div',
@@ -226,7 +237,7 @@ import services from '../../../content/services.json';
       await request('/admin/bookings', 'POST', { ...Object.fromEntries(data), sms_reminder: data.has('sms_reminder') });
       toggleAddVisit(false);
       await loadBookings();
-      return data.get('email') ? 'Wizyta dodana. Klient dostanie potwierdzenie e-mailem.' : 'Wizyta dodana.';
+      return data.get('email') ? m['panel.added_email']() : m['panel.added']();
     }).finally(() => (save.disabled = false));
   });
 
@@ -234,7 +245,7 @@ import services from '../../../content/services.json';
     const rows = await request<TimeOff[]>('/admin/time-off');
     find('#time-off').replaceChildren(
       ...rows.map((row) => {
-        const remove = el('button', { type: 'button', className: 'button' }, 'Usuń');
+        const remove = el('button', { type: 'button', className: 'button' }, m['panel.remove']());
         remove.onclick = () =>
           void attempt(async () => {
             await request(`/admin/time-off/${row.id}`, 'DELETE');
@@ -254,14 +265,14 @@ import services from '../../../content/services.json';
     };
     const time = (name: string, label: string, value: string) =>
       el('input', { type: 'time', name, value, required: true, attrs: { 'aria-label': label } });
-    const remove = el('button', { type: 'button', className: 'button' }, 'Usuń');
+    const remove = el('button', { type: 'button', className: 'button' }, m['panel.remove']());
     const row = el(
       'div',
       { className: 'hours-row' },
-      select('weekday', 'Dzień', WEEKDAYS.map((d, i) => [String(i + 1), d]), String(h.weekday)),
-      time('start_time', 'Od', h.start_time),
-      time('end_time', 'Do', h.end_time),
-      select('mode', 'Forma wizyty', Object.entries(MODES), h.mode),
+      select('weekday', m['panel.day'](), WEEKDAYS.map((d, i) => [String(i + 1), d]), String(h.weekday)),
+      time('start_time', m['panel.from'](), h.start_time),
+      time('end_time', m['panel.to'](), h.end_time),
+      select('mode', m['common.mode'](), Object.entries(MODES), h.mode),
       remove,
     );
     remove.onclick = () => row.remove();
@@ -304,7 +315,7 @@ import services from '../../../content/services.json';
     }));
     void attempt(async () => {
       await request('/admin/hours', 'PUT', hours);
-      return 'Godziny zapisane. Umówione wcześniej wizyty zostają bez zmian.';
+      return m['panel.hours_saved']();
     });
   });
   const addTimeOff = find<HTMLFormElement>('#add-time-off');
@@ -315,8 +326,8 @@ import services from '../../../content/services.json';
       addTimeOff.reset();
       await loadTimeOff();
       return conflicts
-        ? `Przerwa dodana. Uwaga, liczba wizyt umówionych już w tym czasie: ${conflicts}. Odwołaj je na liście powyżej.`
-        : 'Przerwa dodana.';
+        ? m['panel.time_off_conflicts']({ conflicts })
+        : m['panel.time_off_added']();
     });
   });
 

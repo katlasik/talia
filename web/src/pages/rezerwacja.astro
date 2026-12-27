@@ -1,61 +1,64 @@
 ---
+import { m } from '../paraglide/messages.js';
 import Base from '../layouts/Base.astro';
+import Text from '../layouts/Text.astro';
 import services from '../../../content/services.json';
 import site from '../../../content/site.json';
 ---
 
-<Base title="Umów wizytę" description="Wybierz rodzaj wizyty i wolny termin w kalendarzu. W gabinecie lub online.">
+<Base title={m['booking.title']()} description={m['booking.description']()}>
   <div class="wrap">
-    <div class="page-head"><h1>Umów wizytę</h1></div>
+    <div class="page-head"><h1>{m['booking.title']()}</h1></div>
     <form class="booking" id="booking">
       <fieldset>
-        <legend><h2>Rodzaj wizyty</h2></legend>
+        <legend><h2>{m['booking.service']()}</h2></legend>
         <div class="options">
           {services.map((s, i) => (
             <label class="option">
               <input type="radio" name="service" value={s.slug} checked={i === 0} data-name={s.name}
                 data-price={s.price_pln} data-duration={s.duration_min} data-onsite={String(s.onsite)} data-online={String(s.online)} />
               <span><strong>{s.name}</strong><small>{s.description}</small></span>
-              <span class="price">{s.price_pln} zł</span>
+              <span class="price">{m['common.price']({ price: s.price_pln })}</span>
             </label>
           ))}
         </div>
-        <div class="options mode-options" role="radiogroup" aria-label="Forma wizyty">
-          <label class="option"><input type="radio" name="mode" value="onsite" checked /><span><strong>W gabinecie</strong><small>{site.street}, {site.city}</small></span></label>
-          <label class="option"><input type="radio" name="mode" value="online" /><span><strong>Online</strong><small>rozmowa wideo w przeglądarce</small></span></label>
+        <div class="options mode-options" role="radiogroup" aria-label={m['common.mode']()}>
+          <label class="option"><input type="radio" name="mode" value="onsite" checked /><span><strong>{m['common.onsite_title']()}</strong><small>{site.street}, {site.city}</small></span></label>
+          <label class="option"><input type="radio" name="mode" value="online" /><span><strong>{m['common.online_title']()}</strong><small>{m['common.video_call']()}</small></span></label>
         </div>
       </fieldset>
 
       <fieldset id="termin">
-        <legend><h2>Termin</h2></legend>
+        <legend><h2>{m['booking.time']()}</h2></legend>
         <p class="message error" id="slot-error" role="alert" hidden></p>
         <div class="calendar"><div class="cal-body" id="calendar"></div></div>
-        <noscript>Kalendarz wymaga JavaScriptu. Wizytę umówisz też telefonicznie: {site.phone}.</noscript>
+        <noscript>{m['common.noscript'](site)}</noscript>
       </fieldset>
 
       <fieldset>
-        <legend><h2>Twoje dane</h2></legend>
+        <legend><h2>{m['booking.your_details']()}</h2></legend>
         <div class="fields">
-          <div class="field wide"><label for="name">Imię i nazwisko</label><input id="name" name="name" autocomplete="name" required minlength="2" maxlength="100" /></div>
-          <div class="field"><label for="email">E-mail</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254" /><small>Tu wyślemy potwierdzenie.</small></div>
-          <div class="field"><label for="phone">Telefon</label><input id="phone" name="phone" type="tel" autocomplete="tel" required maxlength="25" /><small>Na wypadek nagłej zmiany.</small></div>
-          <div class="field wide"><label for="note">Wiadomość (nieobowiązkowo)</label><textarea id="note" name="note" rows="3" maxlength="1000"></textarea><small>Nie opisuj tu swojej sytuacji zdrowotnej. Porozmawiamy o niej na wizycie.</small></div>
-          <label class="check wide"><input type="checkbox" name="sms_reminder" checked /><span>Przypomnij mi SMS-em dzień przed wizytą</span></label>
-          <label class="check wide"><input type="checkbox" name="consent" required /><span>Znam <a href="/polityka-prywatnosci/" target="_blank">politykę prywatności</a> i zasady przetwarzania moich danych</span></label>
-          <div class="trap" aria-hidden="true"><label>Strona www <input name="website" tabindex="-1" autocomplete="off" /></label></div>
+          <div class="field wide"><label for="name">{m['form.name']()}</label><input id="name" name="name" autocomplete="name" required minlength="2" maxlength="100" /></div>
+          <div class="field"><label for="email">{m['form.email']()}</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254" /><small>{m['booking.email_hint']()}</small></div>
+          <div class="field"><label for="phone">{m['form.phone']()}</label><input id="phone" name="phone" type="tel" autocomplete="tel" required maxlength="25" /><small>{m['booking.phone_hint']()}</small></div>
+          <div class="field wide"><label for="note">{m['booking.note']()}</label><textarea id="note" name="note" rows="3" maxlength="1000"></textarea><small>{m['booking.note_hint']()}</small></div>
+          <label class="check wide"><input type="checkbox" name="sms_reminder" checked /><span>{m['booking.sms']()}</span></label>
+          <label class="check wide"><input type="checkbox" name="consent" required /><span><Text parts={m['booking.consent'].parts({})} /></span></label>
+          <div class="trap" aria-hidden="true"><label>{m['form.trap']()} <input name="website" tabindex="-1" autocomplete="off" /></label></div>
         </div>
       </fieldset>
 
       <div class="stack">
         <p class="summary" id="summary" aria-live="polite"></p>
         <p class="message error" id="form-error" role="alert" hidden></p>
-        <button class="button primary" type="submit">Umów wizytę</button>
+        <button class="button primary" type="submit">{m['booking.title']()}</button>
       </div>
     </form>
   </div>
 </Base>
 
 <script>
+  import { m } from '../paraglide/messages.js';
   import { ApiError, errorText, find, formatSlot, request, showMessage, type Mode } from '../scripts/api';
   import { SlotCalendar } from '../scripts/calendar';
 
@@ -71,11 +74,11 @@ import site from '../../../content/site.json';
   const calendar = new SlotCalendar(find('#calendar'), (picked) => {
     slot = picked;
     if (picked) slotError.hidden = true;
-    const { name, price, duration } = service().dataset;
-    const place = mode() === 'online' ? 'online' : 'w gabinecie';
+    const { name, price, duration } = service().dataset as Record<string, string>;
+    const place = mode() === 'online' ? m['common.online']() : m['common.onsite']();
     summary.textContent = picked
-      ? `${name}, ${place}. ${formatSlot(picked)}. ${duration} minut, ${price} zł.`
-      : 'Wybierz termin w kalendarzu powyżej.';
+      ? m['booking.summary']({ name, place, when: formatSlot(picked), minutes: duration, price })
+      : m['booking.pick_above']();
   });
 
   function load(wanted?: string | null) {
@@ -102,7 +105,7 @@ import site from '../../../content/site.json';
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     formError.hidden = true;
-    if (!slot) return askForSlot('Wybierz dzień i godzinę wizyty.');
+    if (!slot) return askForSlot(m['booking.pick_time']());
     const data = new FormData(form);
     submit.disabled = true;
     try {

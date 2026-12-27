@@ -1,0 +1,140 @@
+# Teksty wysyłane przez serwer: komunikaty błędów, e-maile i SMS-y.
+# Fragmenty w postaci %{nazwa} są zastępowane danymi wizyty. Można je przestawiać, ale nie zmieniać nazw.
+
+# Komunikaty pokazywane na stronie i w panelu
+errors:
+  internal: Coś nie działa po naszej stronie. Spróbuj za chwilę albo zadzwoń.
+  no_such_address: Nie ma takiego adresu.
+  no_access: Brak dostępu.
+  sending_failed: Nie udało się wysłać wiadomości.
+  rate_limited: Zbyt wiele prób. Odczekaj kwadrans i spróbuj ponownie.
+  slot_taken: Ten termin jest już zajęty. Wybierz inny.
+  not_active: Ta wizyta już się odbyła lub jest odwołana.
+  already_started: Ta wizyta już się zaczęła lub jest odwołana.
+  changed: Ta wizyta właśnie się zmieniła. Odśwież stronę.
+  too_late: Tej wizyty nie można już zmienić online. Zadzwoń do gabinetu.
+  too_many: Na ten adres jest już zapisanych kilka wizyt. Kolejną umów telefonicznie.
+  same_time: To jest obecny termin wizyty. Wybierz inny.
+  visit_not_found: Nie znaleźliśmy tej wizyty. Sprawdź, czy link jest pełny.
+  no_such_service: Nie ma takiej usługi.
+  service_mode: Ta usługa nie jest dostępna w wybranej formie.
+  name: Podaj imię i nazwisko.
+  email: Sprawdź adres e-mail, np. anna@example.com.
+  phone: Sprawdź numer telefonu, np. 600 700 800.
+  note_too_long: Wiadomość może mieć najwyżej 1000 znaków.
+  consent: Potwierdź zapoznanie się z polityką prywatności.
+  form_rejected: Nie udało się wysłać formularza.
+  contact_message: Napisz wiadomość (od 5 do 3000 znaków).
+  contact_not_sent: "Wiadomość nie została wysłana. Zadzwoń: %{phone}."
+
+# Komunikaty tylko w panelu
+panel:
+  sign_in: Zaloguj się, aby korzystać z panelu.
+  wrong_password: Nieprawidłowe hasło.
+  date_required: Podaj datę i godzinę.
+  past: Ten termin już minął. Wybierz późniejszy.
+  overlap: Ten termin nachodzi na inną wizytę albo na %{minutes} min przerwy między wizytami. Wybierz inny.
+  note_too_long: Notatka może mieć najwyżej 1000 znaków.
+  sms_needs_phone: Podaj telefon, żeby wysłać przypomnienie SMS-em.
+  too_many_hours: Zbyt wiele przedziałów godzin.
+  invalid_hours: Nieprawidłowy dzień lub forma wizyty.
+  hours_order: Godzina zakończenia musi być późniejsza niż rozpoczęcia.
+  time_off_order: Koniec przerwy musi być późniejszy niż początek.
+
+dates:
+  full: "%{weekday}, %{day} %{month} %{year}, godz. %{time}"
+  weekdays:
+    "1": poniedziałek
+    "2": wtorek
+    "3": środa
+    "4": czwartek
+    "5": piątek
+    "6": sobota
+    "7": niedziela
+  months:
+    "1": stycznia
+    "2": lutego
+    "3": marca
+    "4": kwietnia
+    "5": maja
+    "6": czerwca
+    "7": lipca
+    "8": sierpnia
+    "9": września
+    "10": października
+    "11": listopada
+    "12": grudnia
+
+# Szczegóły wizyty wstawiane do e-maili jako %{details}
+visit:
+  details: |-
+    Termin: %{when}
+    Rodzaj: %{service}
+    Miejsce: %{place}
+    Cena: %{price} zł
+  online: "online, link do rozmowy: %{url}"
+
+# E-maile do klienta
+client_mail:
+  confirmed:
+    subject: "Wizyta potwierdzona: %{when}"
+    intro: Twoja wizyta jest umówiona.
+  rescheduled:
+    subject: "Nowy termin wizyty: %{when}"
+    intro: Termin Twojej wizyty został zmieniony.
+  reminder:
+    subject: "Przypomnienie o wizycie: %{when}"
+    intro: Przypominamy o zbliżającej się wizycie.
+  body: |
+    Dzień dobry,
+
+    %{intro}
+
+    %{details}
+
+    Termin możesz zmienić lub odwołać najpóźniej %{hours} godz. przed wizytą:
+    %{link}
+
+    %{practice}
+    tel. %{phone}
+  cancelled:
+    subject: "Wizyta odwołana: %{when}"
+    by_practice: "Gabinet musiał odwołać Twoją wizytę:"
+    by_client: "Potwierdzamy odwołanie wizyty:"
+    body: |
+      Dzień dobry,
+
+      %{intro}
+      %{when}
+
+      Nowy termin możesz wybrać tutaj:
+      %{link}
+
+      %{practice}
+      tel. %{phone}
+
+# E-maile do gabinetu
+practice_mail:
+  confirmed: Nowa wizyta
+  rescheduled: Zmiana terminu
+  cancelled: Odwołana wizyta
+  subject: "%{label}: %{when}"
+  has_note: Klient zostawił wiadomość, przeczytasz ją w panelu.
+  no_contact: brak
+  body: |
+    %{label}
+
+    %{details}
+
+    Klient: %{name}
+    Telefon: %{phone}
+    E-mail: %{email}
+    %{note}
+    Panel: %{link}
+  contact_subject: Wiadomość ze strony
+
+# SMS jest wysyłany bez polskich liter (są zamieniane automatycznie), żeby zmieścił się w jednej wiadomości.
+# Nie pisz w nim, czego dotyczy wizyta: treść może się pokazać na zablokowanym ekranie.
+sms:
+  reminder: "Przypomnienie: wizyta %{date} o %{time}, %{place}. %{practice}, tel. %{phone}"
+  online: online, link w e-mailu

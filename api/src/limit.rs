@@ -12,6 +12,7 @@ use axum::{
     extract::{ConnectInfo, FromRequestParts},
     http::{StatusCode, request::Parts},
 };
+use rust_i18n::t;
 
 use crate::{
     AppState,
@@ -38,11 +39,7 @@ impl Limiter {
         }
         entry.1 += 1;
         if entry.1 > max {
-            return Err(ApiError::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "rate_limited",
-                "Zbyt wiele prób. Odczekaj kwadrans i spróbuj ponownie.",
-            ));
+            return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", t!("errors.rate_limited")));
         }
         Ok(())
     }

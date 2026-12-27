@@ -12,6 +12,7 @@ firestore = { version = "0.69", default-features = false, features = ["tls-webpk
 futures = "0.3"
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "form"] }
+rust-i18n = "4"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
@@ -24,4 +25,6 @@ uuid = { version = "1.30.0", features = ["v4", "serde"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
+regex = "1"
+rust-i18n = { version = "4", features = ["load-path"] }
 tower = { version = "0.5.3", features = ["util"] }

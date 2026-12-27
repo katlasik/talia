@@ -1,3 +1,4 @@
+import { m } from '../paraglide/messages.js';
 import { dateOf, el, errorText, formatDate, hourOf, request, type Mode } from './api';
 
 interface Availability {
@@ -13,7 +14,7 @@ interface Query {
   moving?: string;
 }
 
-const WEEKDAYS = ['pn', 'wt', 'śr', 'cz', 'pt', 'sb', 'nd'];
+const WEEKDAYS = m['calendar.weekdays']().split(' ');
 const monthOf = (date: string) => date.slice(0, 7);
 const shiftMonth = (month: string, by: number) => {
   const [year, index] = month.split('-').map(Number);
@@ -38,7 +39,7 @@ export class SlotCalendar {
   async load(query: Query, wanted?: string | null) {
     const current = ++this.loads;
     this.query = query;
-    this.status('Sprawdzam wolne terminy…');
+    this.status(m['calendar.loading']());
     this.pick(null);
     const params = new URLSearchParams({ service: query.service, mode: query.mode });
     if (query.moving) params.set('moving', query.moving);
@@ -48,13 +49,13 @@ export class SlotCalendar {
       this.data = data;
     } catch (error) {
       if (current !== this.loads) return;
-      const retry = el('button', { type: 'button', onclick: () => void this.load(query, wanted) }, 'Spróbuj ponownie');
+      const retry = el('button', { type: 'button', onclick: () => void this.load(query, wanted) }, m['calendar.retry']());
       this.status(`${errorText(error)} `, retry);
       return;
     }
     const days = this.data.days.filter((d) => d.slots.length);
     if (!days.length) {
-      this.status('Nie ma teraz wolnych terminów w tej formie. Wybierz drugą formę wizyty albo zadzwoń.');
+      this.status(m['calendar.none']());
       return;
     }
     const match = wanted && days.find((d) => d.slots.includes(wanted));
@@ -133,7 +134,7 @@ export class SlotCalendar {
                 attrs: {
                   'data-date': date,
                   'aria-pressed': String(date === this.day),
-                  'aria-label': `${formatDate(date)}, ${open.get(date) ? 'są wolne godziny' : 'wszystkie godziny zajęte'}`,
+                  'aria-label': (open.get(date) ? m['calendar.day_free'] : m['calendar.day_full'])({ day: formatDate(date) }),
                 },
               },
               label,
@@ -148,9 +149,9 @@ export class SlotCalendar {
       el(
         'div',
         { className: 'cal-head' },
-        arrow(-1, 'Poprzedni miesiąc', '‹'),
+        arrow(-1, m['calendar.previous'](), '‹'),
         el('strong', { attrs: { 'aria-live': 'polite' } }, title),
-        arrow(1, 'Następny miesiąc', '›'),
+        arrow(1, m['calendar.next'](), '›'),
       ),
       grid,
     );
@@ -162,7 +163,7 @@ export class SlotCalendar {
     const slots = [...(day?.slots ?? []), ...taken].sort();
     const buttons = slots.map((slot) =>
       taken.has(slot)
-        ? el('button', { type: 'button', disabled: true, attrs: { 'aria-label': `${hourOf(slot)}, zajęte` } }, hourOf(slot))
+        ? el('button', { type: 'button', disabled: true, attrs: { 'aria-label': m['calendar.taken']({ hour: hourOf(slot) }) } }, hourOf(slot))
         : el(
         'button',
         {
@@ -181,7 +182,7 @@ export class SlotCalendar {
       { className: 'cal-times' },
       el('h3', {}, formatDate(this.day, { weekday: 'long', day: 'numeric', month: 'long' })),
       el('div', {}, ...buttons),
-      el('p', {}, 'Godziny według czasu polskiego.'),
+      el('p', {}, m['calendar.time_zone']()),
     );
   }
 }

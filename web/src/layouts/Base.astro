@@ -1,10 +1,13 @@
 ---
+import { m } from '../paraglide/messages.js';
 import '@fontsource/alegreya-sans/latin-400.css';
 import '@fontsource/alegreya-sans/latin-ext-400.css';
 import '@fontsource/alegreya-sans/latin-700.css';
 import '@fontsource/alegreya-sans/latin-ext-700.css';
 import '@fontsource/alegreya-sans/latin-800.css';
 import '../styles/global.css';
+import { getLocale } from '../paraglide/runtime.js';
+import Text from './Text.astro';
 import site from '../../../content/site.json';
 
 interface Props {
@@ -14,15 +17,15 @@ interface Props {
 }
 const { title, description, noindex } = Astro.props;
 const nav = [
-  ['/cennik/', 'Cennik'],
-  ['/gabinet/', 'Gabinet'],
-  ['/kontakt/', 'Kontakt'],
+  ['/cennik/', m['nav.prices']()],
+  ['/gabinet/', m['nav.office']()],
+  ['/kontakt/', m['nav.contact']()],
 ];
 const current = (href: string) => (Astro.url.pathname === href ? 'page' : undefined);
 ---
 
 <!doctype html>
-<html lang="pl">
+<html lang={getLocale()}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -32,13 +35,13 @@ const current = (href: string) => (Astro.url.pathname === href ? 'page' : undefi
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
-    <a class="skip" href="#tresc">Przejdź do treści</a>
+    <a class="skip" href="#tresc">{m['nav.skip']()}</a>
     <header class="site-header">
       <div class="wrap">
         <a class="brand" href="/">{site.practice}</a>
-        <nav aria-label="Główna">
+        <nav aria-label={m['nav.label']()}>
           {nav.map(([href, label]) => <a href={href} aria-current={current(href)}>{label}</a>)}
-          <a class="button primary" href="/rezerwacja/">Umów wizytę</a>
+          <a class="button primary" href="/rezerwacja/">{m['nav.book']()}</a>
         </nav>
       </div>
     </header>
@@ -46,11 +49,8 @@ const current = (href: string) => (Astro.url.pathname === href ? 'page' : undefi
     <footer class="site-footer">
       <div class="wrap">
         <div class="stack">
-          <strong>Potrzebujesz pomocy od razu?</strong>
-          <p>
-            Gdy zagrożone jest życie, dzwoń pod <a href="tel:112">112</a>. Telefon wsparcia dla dorosłych w kryzysie:
-            <a href="tel:116123">116 123</a>. Dla dzieci i młodzieży: <a href="tel:116111">116 111</a>.
-          </p>
+          <strong>{m['footer.crisis_title']()}</strong>
+          <p><Text parts={m['footer.crisis'].parts({})} /></p>
         </div>
         <div>
           <strong>{site.practice}</strong><br />
@@ -60,7 +60,7 @@ const current = (href: string) => (Astro.url.pathname === href ? 'page' : undefi
         <div>
           <a href={`tel:${site.phone.replaceAll(' ', '')}`}>{site.phone}</a><br />
           <a href={`mailto:${site.email}`}>{site.email}</a><br />
-          <a href="/polityka-prywatnosci/">Polityka prywatności</a>
+          <a href="/polityka-prywatnosci/">{m['footer.privacy']()}</a>
         </div>
       </div>
     </footer>
