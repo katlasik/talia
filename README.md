@@ -71,13 +71,19 @@ is public, so enter only made-up bookings there.
 To set up the test environment, once:
 
 1. Create a Google Cloud project with billing and set a budget alert.
-2. Run `PROJECT_ID=<project> deploy/setup.sh`. It needs a current `gcloud` (`gcloud components update`), signed in as the
+2. If you have never used Firebase, sign in at https://console.firebase.google.com and accept its terms. This can't
+   be done from a script.
+3. Run `PROJECT_ID=<project> deploy/setup.sh`. It needs a current `gcloud` (`gcloud components update`), signed in as the
    project's owner.
-3. Set the three GitHub variables it prints. Until then the deploy step is skipped.
-4. Push to `main`. The site appears at `https://<project>.web.app`.
+4. Set the three GitHub variables it prints. Until then the deploy step is skipped.
+5. Push to `main`. The site appears at `https://<project>.web.app`.
 
 After the first deploy, check which header carries the visitor's address behind Firebase Hosting, which Google does not
 document, and adjust `ClientIp` in `api/src/limit.rs`. Until then all visitors may share one limit of attempts.
+
+After changing a secret (`ADMIN_PASSWORD`, `WORKER_TOKEN`), run the last deploy again in GitHub Actions. The running
+API keeps the old value until then: the old password still works, and with a new token messages stop. After a new
+`WORKER_TOKEN`, run `deploy/setup.sh` again too.
 
 Production is not set up yet. It needs its own project, `deploy/setup.sh`, and a workflow that calls `deploy.yml` with
 e-mail and SMS settings added.

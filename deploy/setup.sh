@@ -73,7 +73,11 @@ step "Firebase"
 firebase=https://firebase.googleapis.com/v1beta1/projects/$PROJECT_ID
 sites=https://firebasehosting.googleapis.com/v1beta1/projects/$PROJECT_ID/sites
 if ! exists google GET "$firebase"; then
-  retry google POST "$firebase:addFirebase" '{}'
+  if ! retry google POST "$firebase:addFirebase" '{}'; then
+    echo "Could not add Firebase. If this account has never used it, accept the terms at" >&2
+    echo "https://console.firebase.google.com (start creating a project there), then run this again." >&2
+    exit 1
+  fi
 fi
 retry google GET "$firebase"
 if ! exists google GET "$sites/$PROJECT_ID"; then
