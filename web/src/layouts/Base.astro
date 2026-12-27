@@ -1,0 +1,68 @@
+---
+import '@fontsource/alegreya-sans/latin-400.css';
+import '@fontsource/alegreya-sans/latin-ext-400.css';
+import '@fontsource/alegreya-sans/latin-700.css';
+import '@fontsource/alegreya-sans/latin-ext-700.css';
+import '@fontsource/alegreya-sans/latin-800.css';
+import '../styles/global.css';
+import site from '../../../content/site.json';
+
+interface Props {
+  title: string;
+  description?: string;
+  noindex?: boolean;
+}
+const { title, description, noindex } = Astro.props;
+const nav = [
+  ['/cennik/', 'Cennik'],
+  ['/gabinet/', 'Gabinet'],
+  ['/kontakt/', 'Kontakt'],
+];
+const current = (href: string) => (Astro.url.pathname === href ? 'page' : undefined);
+---
+
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title === site.practice ? `${title}, ${site.title}, ${site.city}` : `${title} | ${site.practice}`}</title>
+    {description && <meta name="description" content={description} />}
+    {noindex && <meta name="robots" content="noindex" />}
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body>
+    <a class="skip" href="#tresc">Przejdź do treści</a>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="brand" href="/">{site.practice}</a>
+        <nav aria-label="Główna">
+          {nav.map(([href, label]) => <a href={href} aria-current={current(href)}>{label}</a>)}
+          <a class="button primary" href="/rezerwacja/">Umów wizytę</a>
+        </nav>
+      </div>
+    </header>
+    <main id="tresc"><slot /></main>
+    <footer class="site-footer">
+      <div class="wrap">
+        <div class="stack">
+          <strong>Potrzebujesz pomocy od razu?</strong>
+          <p>
+            Gdy zagrożone jest życie, dzwoń pod <a href="tel:112">112</a>. Telefon wsparcia dla dorosłych w kryzysie:
+            <a href="tel:116123">116 123</a>. Dla dzieci i młodzieży: <a href="tel:116111">116 111</a>.
+          </p>
+        </div>
+        <div>
+          <strong>{site.practice}</strong><br />
+          {site.street}<br />
+          {site.postcode} {site.city}
+        </div>
+        <div>
+          <a href={`tel:${site.phone.replaceAll(' ', '')}`}>{site.phone}</a><br />
+          <a href={`mailto:${site.email}`}>{site.email}</a><br />
+          <a href="/polityka-prywatnosci/">Polityka prywatności</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

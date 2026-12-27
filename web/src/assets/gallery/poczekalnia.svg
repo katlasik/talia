@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
+  <rect width="1200" height="800" fill="#ecf2f0"/>
+  <rect y="600" width="1200" height="200" fill="#c9b08a"/>
+  <rect y="588" width="1200" height="14" fill="#fff"/>
+  <rect x="830" y="150" width="230" height="450" fill="#235a50"/><circle cx="1030" cy="390" r="10" fill="#f4c84a"/>
+  <rect x="380" y="150" width="300" height="200" fill="#fff"/><rect x="400" y="170" width="260" height="160" fill="#b8cbd9"/>
+  <path d="M400 330q70-110 140-50t120-40v90z" fill="#7fa79c"/><circle cx="600" cy="212" r="20" fill="#f4c84a"/>
+  <rect x="300" y="500" width="460" height="36" rx="8" fill="#16423a"/><rect x="310" y="468" width="200" height="34" rx="14" fill="#7fa79c"/><rect x="525" y="468" width="200" height="34" rx="14" fill="#a5c4bb"/>
+  <path d="M340 536v110M720 536v110" stroke="#16423a" stroke-width="16"/>
+  <path d="M170 210v440M120 654h100M170 230l-50-30M170 230l50-30M170 280l-44-26M170 280l44-26" stroke="#1c2b28" stroke-width="12" stroke-linecap="round" fill="none"/>
+  <path d="M214 254q-40 50-34 210h84q4-150-50-210z" fill="#b8cbd9"/>
+</svg>

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
+  <rect width="1200" height="800" fill="#16423a"/>
+  <rect y="610" width="1200" height="190" fill="#0f322c"/>
+  <path d="M600 210 330 640h540z" fill="#f4c84a" opacity=".16"/>
+  <ellipse cx="600" cy="680" rx="430" ry="58" fill="#235a50"/>
+  <g fill="#f4c84a"><path d="M552 130h96l34 92H518z"/></g>
+  <rect x="595" y="222" width="10" height="330" fill="#c5d3ce"/>
+  <rect x="520" y="548" width="160" height="14" rx="7" fill="#c5d3ce"/>
+  <path d="M545 562l-18 116M655 562l18 116" stroke="#c5d3ce" stroke-width="9" stroke-linecap="round"/>
+  <path d="M630 548v-28h34v28z" fill="#fff"/>
+  <g>
+    <path d="M190 400q0-70 70-70h70q56 0 66 60l24 150H190z" fill="#7fa79c"/>
+    <rect x="160" y="500" width="300" height="110" rx="34" fill="#a5c4bb"/>
+    <path d="M205 610l-14 74M415 610l14 74" stroke="#d9b98a" stroke-width="12" stroke-linecap="round"/>
+  </g>
+  <g transform="matrix(-1 0 0 1 1200 0)">
+    <path d="M190 400q0-70 70-70h70q56 0 66 60l24 150H190z" fill="#b8cbd9"/>
+    <rect x="160" y="500" width="300" height="110" rx="34" fill="#dce8f0"/>
+    <path d="M205 610l-14 74M415 610l14 74" stroke="#d9b98a" stroke-width="12" stroke-linecap="round"/>
+  </g>
+</svg>

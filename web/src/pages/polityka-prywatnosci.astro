@@ -1,0 +1,25 @@
+---
+import Base from '../layouts/Base.astro';
+import site from '../../../content/site.json';
+---
+
+<Base title="Polityka prywatności" noindex>
+  <div class="wrap prose stack">
+    <div class="page-head"><h1>Polityka prywatności</h1></div>
+    <p class="message error">Szkic. Przed publikacją strony uzupełnij pola w nawiasach i skonsultuj treść z prawnikiem.</p>
+    <h2>Kto odpowiada za Twoje dane</h2>
+    <p>Administratorem danych jest {site.person}, [nazwa działalności, NIP], {site.street}, {site.postcode} {site.city}. Kontakt: {site.email}.</p>
+    <h2>Jakie dane zbieramy i po co</h2>
+    <p>Przy rezerwacji: imię i nazwisko, e-mail, telefon, wybrany termin i ewentualną wiadomość. Służą do umówienia wizyty, kontaktu w jej sprawie i wysłania przypomnień. Z formularza kontaktowego: dane potrzebne, aby odpowiedzieć na wiadomość.</p>
+    <h2>Podstawa prawna</h2>
+    <p>[Uzupełnij: podstawy z art. 6 i art. 9 RODO dla rezerwacji, kontaktu i dokumentacji.]</p>
+    <h2>Komu przekazujemy dane</h2>
+    <p>Dostawcom, którzy obsługują stronę: [hosting], [poczta e-mail], SMSAPI (wysyłka SMS), [dostawca rozmów wideo]. Nie sprzedajemy danych i nie używamy ich do reklam.</p>
+    <h2>Jak długo je przechowujemy</h2>
+    <p>[Uzupełnij: okres przechowywania danych rezerwacji i korespondencji.]</p>
+    <h2>Twoje prawa</h2>
+    <p>Możesz poprosić o dostęp do danych, ich poprawienie, usunięcie, ograniczenie przetwarzania lub przeniesienie, a także wnieść sprzeciw. Masz też prawo złożyć skargę do Prezesa Urzędu Ochrony Danych Osobowych.</p>
+    <h2>Pliki cookie</h2>
+    <p>Strona nie używa cookies do śledzenia ani statystyk. Jedyny plik cookie służy do logowania do panelu gabinetu.</p>
+  </div>
+</Base>

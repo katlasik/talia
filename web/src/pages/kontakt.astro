@@ -1,0 +1,59 @@
+---
+import Base from '../layouts/Base.astro';
+import site from '../../../content/site.json';
+
+const address = `${site.street}, ${site.postcode} ${site.city}`;
+const map = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+---
+
+<Base title="Kontakt" description={`Adres gabinetu, telefon i formularz kontaktowy. ${address}.`}>
+  <div class="wrap">
+    <div class="page-head">
+      <h1>Kontakt</h1>
+      <p>Wizytę najszybciej umówisz przez <a href="/rezerwacja/">kalendarz</a>. W innych sprawach zadzwoń lub napisz.</p>
+    </div>
+    <div class="split">
+      <div class="stack">
+        <dl class="facts" style="margin: 0">
+          <div><dt>Telefon</dt><dd><a href={`tel:${site.phone.replaceAll(' ', '')}`}>{site.phone}</a></dd></div>
+          <div><dt>E-mail</dt><dd><a href={`mailto:${site.email}`}>{site.email}</a></dd></div>
+          <div><dt>Adres</dt><dd>{site.street}<br />{site.postcode} {site.city}<br /><a href={map} target="_blank" rel="noopener noreferrer">Otwórz w Mapach Google</a></dd></div>
+          <div><dt>Dojście</dt><dd>{site.directions}</dd></div>
+        </dl>
+      </div>
+      <form id="contact">
+        <div class="fields">
+          <div class="field"><label for="name">Imię i nazwisko</label><input id="name" name="name" autocomplete="name" required minlength="2" maxlength="100" /></div>
+          <div class="field"><label for="email">E-mail</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254" /></div>
+          <div class="field wide"><label for="message">Wiadomość</label><textarea id="message" name="message" rows="6" required minlength="5" maxlength="3000"></textarea><small>Nie wysyłaj tędy informacji o zdrowiu.</small></div>
+          <label class="check wide"><input type="checkbox" name="consent" required /><span>Znam <a href="/polityka-prywatnosci/" target="_blank">politykę prywatności</a></span></label>
+          <div class="trap" aria-hidden="true"><label>Strona www <input name="website" tabindex="-1" autocomplete="off" /></label></div>
+          <p class="message wide" id="result" role="alert" hidden></p>
+          <div class="wide"><button class="button primary" type="submit">Wyślij wiadomość</button></div>
+        </div>
+      </form>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { errorText, find, request, showMessage } from '../scripts/api';
+
+  const form = find<HTMLFormElement>('#contact');
+  const result = find('#result');
+  const submit = find<HTMLButtonElement>('[type=submit]', form);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    submit.disabled = true;
+    result.hidden = true;
+    try {
+      await request('/contact', 'POST', { ...Object.fromEntries(data), consent: data.has('consent') });
+      form.reset();
+      showMessage(result, 'Wiadomość wysłana. Odpowiedź przyjdzie na podany adres e-mail.', false);
+    } catch (error) {
+      showMessage(result, errorText(error));
+    }
+    submit.disabled = false;
+  });
+</script>

@@ -1,0 +1,156 @@
+---
+import Base from '../layouts/Base.astro';
+import site from '../../../content/site.json';
+---
+
+<Base title="Twoja wizyta" noindex>
+  <div class="wrap" id="visit" data-address={`${site.street}, ${site.postcode} ${site.city}`}>
+    <div class="page-head"><h1 id="heading">Twoja wizyta</h1><p id="intro" role="status">Wczytuję…</p></div>
+    <div class="visit-card" id="card" hidden>
+      <h2 id="when"></h2>
+      <dl class="facts" id="facts"></dl>
+      <div class="actions" id="actions">
+        <a class="button" id="ics" download>Dodaj do kalendarza</a>
+        <button class="button" type="button" id="move">Zmień termin</button>
+        <button class="button danger" type="button" id="cancel">Odwołaj wizytę</button>
+      </div>
+      <p class="muted" id="late" hidden>
+        Tej wizyty nie można już zmienić online. Zadzwoń: <a href={`tel:${site.phone.replaceAll(' ', '')}`}>{site.phone}</a>.
+      </p>
+      <div class="stack" id="confirm-cancel" hidden>
+        <p>Na pewno odwołać tę wizytę? Termin od razu zobaczą inne osoby.</p>
+        <div class="actions">
+          <button class="button danger" type="button" id="cancel-yes">Odwołaj wizytę</button>
+          <button class="button" type="button" id="cancel-no">Zostaw wizytę</button>
+        </div>
+      </div>
+      <p class="message error" id="error" role="alert" hidden></p>
+    </div>
+    <div id="mover" class="stack" style="max-width: 52rem; margin-top: 2.5rem" hidden>
+      <h2>Wybierz nowy termin</h2>
+      <div class="calendar"><div class="cal-body" id="calendar"></div></div>
+      <div class="actions">
+        <button class="button primary" type="button" id="move-yes" disabled>Zmień termin</button>
+        <button class="button" type="button" id="move-no">Zostaw obecny termin</button>
+      </div>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { ApiError, dateOf, el, errorText, find, formatDate, hourOf, request, showMessage, type Mode } from '../scripts/api';
+  import { SlotCalendar } from '../scripts/calendar';
+
+  interface Visit {
+    service: string;
+    service_name: string;
+    price_pln: number;
+    mode: Mode;
+    starts_at: string;
+    ends_at: string;
+    status: 'confirmed' | 'cancelled';
+    meeting_url: string | null;
+    can_change: boolean;
+  }
+
+  const token = location.hash.slice(1);
+  const base = `/visits/${encodeURIComponent(token)}`;
+  const intro = find('#intro');
+  const error = find('#error');
+  const mover = find('#mover');
+  const confirmCancel = find('#confirm-cancel');
+  const moveYes = find<HTMLButtonElement>('#move-yes');
+  const cancelYes = find<HTMLButtonElement>('#cancel-yes');
+  let visit: Visit;
+  let picked: string | null = null;
+  const calendar = new SlotCalendar(find('#calendar'), (slot) => {
+    picked = slot;
+    moveYes.disabled = !slot;
+  });
+
+  function render(next: Visit, heading: string, text: string) {
+    visit = next;
+    const active = visit.status === 'confirmed';
+    const past = Date.parse(visit.ends_at) < Date.now();
+    find('#heading').textContent = heading;
+    intro.textContent = text;
+    find('#when').textContent = `${formatDate(dateOf(visit.starts_at))}, ${hourOf(visit.starts_at)}–${hourOf(visit.ends_at)}`;
+    const place: Node | string = visit.meeting_url
+      ? el('a', { href: visit.meeting_url, rel: 'noopener noreferrer', target: '_blank' }, 'Otwórz rozmowę wideo')
+      : find('#visit').dataset.address!;
+    const row = (label: string, value: Node | string) => el('div', {}, el('dt', {}, label), el('dd', {}, value));
+    find('#facts').replaceChildren(
+      row('Wizyta', visit.service_name),
+      row('Miejsce', active ? place : visit.mode === 'online' ? 'online' : 'w gabinecie'),
+      row('Cena', `${visit.price_pln} zł`),
+    );
+    find<HTMLAnchorElement>('#ics').href = `/api${base}/wizyta.ics`;
+    find('#actions').hidden = !active || past;
+    find('#move').hidden = find('#cancel').hidden = !visit.can_change;
+    find('#late').hidden = !active || past || visit.can_change;
+    find('#card').hidden = false;
+    confirmCancel.hidden = mover.hidden = error.hidden = true;
+  }
+
+  async function start() {
+    if (!token) {
+      intro.textContent = 'Otwórz tę stronę linkiem z potwierdzenia wizyty.';
+      return;
+    }
+    try {
+      const loaded = await request<Visit>(base);
+      const fresh = sessionStorage.getItem('booked') === token;
+      sessionStorage.removeItem('booked');
+      if (loaded.status === 'cancelled') render(loaded, 'Wizyta odwołana', 'Ta wizyta się nie odbędzie. Możesz umówić nową.');
+      else if (fresh) render(loaded, 'Wizyta umówiona', 'Potwierdzenie z linkiem do tej strony wyślemy e-mailem. Tutaj zmienisz lub odwołasz wizytę.');
+      else render(loaded, 'Twoja wizyta', 'Tutaj sprawdzisz szczegóły, zmienisz termin lub odwołasz wizytę.');
+    } catch (e) {
+      intro.textContent =
+        e instanceof ApiError && (e.status === 404 || e.status === 400)
+          ? 'Nie znaleźliśmy tej wizyty. Sprawdź, czy link jest pełny.'
+          : errorText(e);
+    }
+  }
+
+  find('#move').addEventListener('click', () => {
+    confirmCancel.hidden = true;
+    mover.hidden = false;
+    void calendar.load({ service: visit.service, mode: visit.mode, moving: token });
+    mover.scrollIntoView();
+  });
+  find('#move-no').addEventListener('click', () => (mover.hidden = true));
+  moveYes.addEventListener('click', async () => {
+    if (!picked) return;
+    moveYes.disabled = true;
+    try {
+      const moved = await request<Visit>(`${base}/reschedule`, 'POST', { starts_at: picked });
+      render(moved, 'Termin zmieniony', 'Potwierdzenie nowego terminu wyślemy e-mailem.');
+      scrollTo(0, 0);
+    } catch (e) {
+      showMessage(error, errorText(e));
+      error.scrollIntoView({ block: 'center' });
+      void calendar.reload();
+    }
+  });
+
+  find('#cancel').addEventListener('click', () => {
+    mover.hidden = true;
+    confirmCancel.hidden = false;
+    find('#cancel-no').focus();
+  });
+  find('#cancel-no').addEventListener('click', () => (confirmCancel.hidden = true));
+  cancelYes.addEventListener('click', async () => {
+    cancelYes.disabled = true;
+    try {
+      const cancelled = await request<Visit>(`${base}/cancel`, 'POST');
+      render(cancelled, 'Wizyta odwołana', 'Potwierdzenie wyślemy e-mailem. Nową wizytę możesz umówić w każdej chwili.');
+      scrollTo(0, 0);
+    } catch (e) {
+      showMessage(error, errorText(e));
+    }
+    cancelYes.disabled = false;
+  });
+
+  addEventListener('hashchange', () => location.reload());
+  void start();
+</script>

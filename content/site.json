@@ -1,0 +1,18 @@
+{
+  "practice": "Gabinet Talia",
+  "person": "Talia Przykładowa",
+  "title": "psycholog",
+  "city": "Warszawa",
+  "street": "ul. Przykładowa 1",
+  "postcode": "00-001",
+  "directions": "Wejście od podwórza, pierwsze piętro. [Uzupełnij: domofon, winda, parking, najbliższy przystanek]",
+  "phone": "+48 000 000 000",
+  "email": "kontakt@example.com",
+  "reviewsUrl": "",
+  "credentials": [
+    "Studia magisterskie z psychologii: [uczelnia, rok ukończenia]",
+    "Szkolenie podyplomowe: [nazwa szkoły, nurt, etap]",
+    "Doświadczenie: [miejsca pracy, lata]",
+    "Superwizja: [imię i nazwisko lub ośrodek]"
+  ]
+}

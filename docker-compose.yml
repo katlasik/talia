@@ -1,0 +1,38 @@
+# `docker compose up -d db mailpit` for development, `docker compose up --build` for everything.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: talia
+      POSTGRES_PASSWORD: talia
+      POSTGRES_DB: talia
+    ports: ["127.0.0.1:5440:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U talia"]
+      interval: 3s
+      retries: 20
+
+  # Catches every outgoing e-mail: http://localhost:8025
+  mailpit:
+    image: axllent/mailpit
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+
+  app:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://talia:talia@db/talia
+      LISTEN: 0.0.0.0:8080
+      PUBLIC_URL: http://localhost:8080
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-zmien-to-haslo}
+      SMTP_URL: smtp://mailpit:1025
+      MAIL_FROM: Gabinet Talia <wizyty@example.com>
+      PRACTICE_EMAIL: kontakt@example.com
+      SMSAPI_TOKEN: ${SMSAPI_TOKEN:-}
+      SMSAPI_SENDER: ${SMSAPI_SENDER:-}
+    ports: ["127.0.0.1:8080:8080"]
+
+volumes:
+  db:

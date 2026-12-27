@@ -1,0 +1,134 @@
+---
+import Base from '../layouts/Base.astro';
+import services from '../../../content/services.json';
+import site from '../../../content/site.json';
+---
+
+<Base title="Umów wizytę" description="Wybierz rodzaj wizyty i wolny termin w kalendarzu. W gabinecie lub online.">
+  <div class="wrap">
+    <div class="page-head"><h1>Umów wizytę</h1></div>
+    <form class="booking" id="booking">
+      <fieldset>
+        <legend><h2>Rodzaj wizyty</h2></legend>
+        <div class="options">
+          {services.map((s, i) => (
+            <label class="option">
+              <input type="radio" name="service" value={s.slug} checked={i === 0} data-name={s.name}
+                data-price={s.price_pln} data-duration={s.duration_min} data-onsite={String(s.onsite)} data-online={String(s.online)} />
+              <span><strong>{s.name}</strong><small>{s.description}</small></span>
+              <span class="price">{s.price_pln} zł</span>
+            </label>
+          ))}
+        </div>
+        <div class="options mode-options" role="radiogroup" aria-label="Forma wizyty">
+          <label class="option"><input type="radio" name="mode" value="onsite" checked /><span><strong>W gabinecie</strong><small>{site.street}, {site.city}</small></span></label>
+          <label class="option"><input type="radio" name="mode" value="online" /><span><strong>Online</strong><small>rozmowa wideo w przeglądarce</small></span></label>
+        </div>
+      </fieldset>
+
+      <fieldset id="termin">
+        <legend><h2>Termin</h2></legend>
+        <p class="message error" id="slot-error" role="alert" hidden></p>
+        <div class="calendar"><div class="cal-body" id="calendar"></div></div>
+        <noscript>Kalendarz wymaga JavaScriptu. Wizytę umówisz też telefonicznie: {site.phone}.</noscript>
+      </fieldset>
+
+      <fieldset>
+        <legend><h2>Twoje dane</h2></legend>
+        <div class="fields">
+          <div class="field wide"><label for="name">Imię i nazwisko</label><input id="name" name="name" autocomplete="name" required minlength="2" maxlength="100" /></div>
+          <div class="field"><label for="email">E-mail</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254" /><small>Tu wyślemy potwierdzenie.</small></div>
+          <div class="field"><label for="phone">Telefon</label><input id="phone" name="phone" type="tel" autocomplete="tel" required maxlength="25" /><small>Na wypadek nagłej zmiany.</small></div>
+          <div class="field wide"><label for="note">Wiadomość (nieobowiązkowo)</label><textarea id="note" name="note" rows="3" maxlength="1000"></textarea><small>Nie opisuj tu swojej sytuacji zdrowotnej. Porozmawiamy o niej na wizycie.</small></div>
+          <label class="check wide"><input type="checkbox" name="sms_reminder" checked /><span>Przypomnij mi SMS-em dzień przed wizytą</span></label>
+          <label class="check wide"><input type="checkbox" name="consent" required /><span>Znam <a href="/polityka-prywatnosci/" target="_blank">politykę prywatności</a> i zasady przetwarzania moich danych</span></label>
+          <div class="trap" aria-hidden="true"><label>Strona www <input name="website" tabindex="-1" autocomplete="off" /></label></div>
+        </div>
+      </fieldset>
+
+      <div class="stack">
+        <p class="summary" id="summary" aria-live="polite"></p>
+        <p class="message error" id="form-error" role="alert" hidden></p>
+        <button class="button primary" type="submit">Umów wizytę</button>
+      </div>
+    </form>
+  </div>
+</Base>
+
+<script>
+  import { ApiError, errorText, find, formatSlot, request, showMessage, type Mode } from '../scripts/api';
+  import { SlotCalendar } from '../scripts/calendar';
+
+  const form = find<HTMLFormElement>('#booking');
+  const summary = find('#summary');
+  const slotError = find('#slot-error');
+  const formError = find('#form-error');
+  const submit = find<HTMLButtonElement>('[type=submit]', form);
+  const service = () => find<HTMLInputElement>('[name=service]:checked', form);
+  const mode = () => find<HTMLInputElement>('[name=mode]:checked', form).value as Mode;
+  let slot: string | null = null;
+
+  const calendar = new SlotCalendar(find('#calendar'), (picked) => {
+    slot = picked;
+    if (picked) slotError.hidden = true;
+    const { name, price, duration } = service().dataset;
+    const place = mode() === 'online' ? 'online' : 'w gabinecie';
+    summary.textContent = picked
+      ? `${name}, ${place}. ${formatSlot(picked)}. ${duration} minut, ${price} zł.`
+      : 'Wybierz termin w kalendarzu powyżej.';
+  });
+
+  function load(wanted?: string | null) {
+    const offered = service().dataset;
+    const inputs = [...form.querySelectorAll<HTMLInputElement>('[name=mode]')];
+    for (const input of inputs) input.disabled = offered[input.value] !== 'true';
+    if (inputs.some((i) => i.checked && i.disabled)) inputs.find((i) => !i.disabled)!.checked = true;
+    void calendar.load({ service: service().value, mode: mode() }, wanted);
+  }
+
+  const params = new URLSearchParams(location.search);
+  for (const name of ['service', 'mode']) {
+    const input = [...form.querySelectorAll<HTMLInputElement>(`[name=${name}]`)].find((i) => i.value === params.get(name));
+    if (input) input.checked = true;
+  }
+  load(params.get('start'));
+  form.querySelectorAll('[name=service], [name=mode]').forEach((i) => i.addEventListener('change', () => load()));
+
+  function askForSlot(text: string) {
+    showMessage(slotError, text);
+    find('#termin').scrollIntoView();
+  }
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    formError.hidden = true;
+    if (!slot) return askForSlot('Wybierz dzień i godzinę wizyty.');
+    const data = new FormData(form);
+    submit.disabled = true;
+    try {
+      const { token } = await request<{ token: string }>('/bookings', 'POST', {
+        service: service().value,
+        mode: mode(),
+        starts_at: slot,
+        name: data.get('name'),
+        email: data.get('email'),
+        phone: data.get('phone'),
+        note: data.get('note'),
+        website: data.get('website'),
+        sms_reminder: data.has('sms_reminder'),
+        consent: data.has('consent'),
+      });
+      sessionStorage.setItem('booked', token);
+      location.href = `/wizyta/#${token}`;
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'slot_taken') {
+        void calendar.reload();
+        askForSlot(error.message);
+      } else {
+        showMessage(formError, errorText(error));
+      }
+      submit.disabled = false;
+    }
+  });
+  addEventListener('pageshow', () => (submit.disabled = false));
+</script>

@@ -1,0 +1,38 @@
+[
+  {
+    "slug": "pierwsza-konsultacja",
+    "name": "Pierwsza konsultacja",
+    "description": "Rozmowa o tym, co się dzieje i czego potrzebujesz. Na koniec ustalamy, co dalej.",
+    "duration_min": 50,
+    "price_pln": 200,
+    "onsite": true,
+    "online": true
+  },
+  {
+    "slug": "konsultacja-psychologiczna",
+    "name": "Konsultacja psychologiczna",
+    "description": "Kolejne spotkanie indywidualne dla osób dorosłych.",
+    "duration_min": 50,
+    "price_pln": 200,
+    "onsite": true,
+    "online": true
+  },
+  {
+    "slug": "konsultacja-dla-par",
+    "name": "Konsultacja dla par",
+    "description": "Dłuższe spotkanie, na którym jest czas na wysłuchanie obu stron.",
+    "duration_min": 80,
+    "price_pln": 300,
+    "onsite": true,
+    "online": true
+  },
+  {
+    "slug": "konsultacja-rodzicielska",
+    "name": "Konsultacja rodzicielska",
+    "description": "Spotkanie dla rodziców lub opiekunów, bez udziału dziecka.",
+    "duration_min": 50,
+    "price_pln": 220,
+    "onsite": true,
+    "online": true
+  }
+]
