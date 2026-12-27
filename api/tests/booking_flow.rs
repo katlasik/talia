@@ -84,10 +84,7 @@ fn booking(starts_at: &str, mode: &str) -> Value {
 }
 
 async fn count(pool: &PgPool, filter: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT count(*) FROM notifications WHERE {filter}"))
-        .fetch_one(pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(&format!("SELECT count(*) FROM notifications WHERE {filter}")).fetch_one(pool).await.unwrap()
 }
 
 async fn login(app: &Router) -> String {
@@ -230,8 +227,7 @@ async fn panel_requires_login_and_controls_the_calendar(pool: PgPool) {
 
 /// Hours shown crossed out in the calendar.
 async fn taken(app: &Router) -> Vec<Value> {
-    let (_, body) =
-        call(app, "GET", "/api/availability?service=pierwsza-konsultacja&mode=onsite", None, None).await;
+    let (_, body) = call(app, "GET", "/api/availability?service=pierwsza-konsultacja&mode=onsite", None, None).await;
     body["days"].as_array().unwrap().iter().flat_map(|d| d["taken"].as_array().unwrap().clone()).collect()
 }
 
@@ -240,9 +236,7 @@ async fn practice_adds_and_moves_visits(pool: PgPool) {
     let (app, _) = setup(&pool, |_| {}).await;
     let free = slots(&app, "onsite").await;
     let (first, second) = (&free[0], &free[1]);
-    let visit = |starts_at: &str| {
-        json!({ "service": "pierwsza-konsultacja", "mode": "onsite", "starts_at": starts_at, "name": "Jan Kowalski" })
-    };
+    let visit = |starts_at: &str| json!({ "service": "pierwsza-konsultacja", "mode": "onsite", "starts_at": starts_at, "name": "Jan Kowalski" });
     let uri = "/api/admin/bookings";
     assert_eq!(call(&app, "POST", uri, None, Some(visit(&first[..16]))).await.0, StatusCode::UNAUTHORIZED);
 
@@ -257,7 +251,10 @@ async fn practice_adds_and_moves_visits(pool: PgPool) {
 
     let (status, clash) = call(&app, "POST", uri, cookie, Some(visit(&first[..16]))).await;
     assert_eq!((status, &clash["code"]), (StatusCode::CONFLICT, &json!("slot_taken")));
-    assert_eq!(call(&app, "POST", uri, cookie, Some(visit("2020-01-06T09:00"))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        call(&app, "POST", uri, cookie, Some(visit("2020-01-06T09:00"))).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     let mut sms_without_phone = visit(&second[..16]);
     sms_without_phone["sms_reminder"] = json!(true);
     assert_eq!(call(&app, "POST", uri, cookie, Some(sms_without_phone)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
@@ -319,7 +316,8 @@ async fn failed_sms_is_retried_later(pool: PgPool) {
     let (state, _received) = booked_with_sms_due(&pool, json!({ "error": 103, "message": "No credits" })).await;
     assert!(state.notifier.send_next(&pool).await.unwrap());
     assert_eq!(
-        count(&pool, "status = 'pending' AND attempts = 1 AND send_at > now() AND last_error LIKE '%No credits%'").await,
+        count(&pool, "status = 'pending' AND attempts = 1 AND send_at > now() AND last_error LIKE '%No credits%'")
+            .await,
         1
     );
     sqlx::query("UPDATE notifications SET attempts = 5, send_at = now()").execute(&pool).await.unwrap();

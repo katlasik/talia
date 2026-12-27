@@ -56,9 +56,9 @@ impl FromRequestParts<AppState> for ClientIp {
             let value = parts.headers.get_all("x-forwarded-for").iter().next_back()?.to_str().ok()?;
             Some(value.rsplit(',').next()?.trim().to_owned())
         });
-        let ip = forwarded.flatten().or_else(|| {
-            parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip().to_string())
-        });
+        let ip = forwarded
+            .flatten()
+            .or_else(|| parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip().to_string()));
         Ok(Self(ip.unwrap_or_else(|| "unknown".into())))
     }
 }

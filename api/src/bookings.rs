@@ -116,12 +116,11 @@ async fn open_days(
         return Ok(vec![]);
     }
 
-    let windows: Vec<(i16, NaiveTime, NaiveTime)> = sqlx::query_as(
-        "SELECT weekday, start_time, end_time FROM availability_rules WHERE mode IN ('any', $1)",
-    )
-    .bind(mode.as_str())
-    .fetch_all(&state.pool)
-    .await?;
+    let windows: Vec<(i16, NaiveTime, NaiveTime)> =
+        sqlx::query_as("SELECT weekday, start_time, end_time FROM availability_rules WHERE mode IN ('any', $1)")
+            .bind(mode.as_str())
+            .fetch_all(&state.pool)
+            .await?;
 
     // One spare day on each side makes the time zone offset irrelevant here.
     let range_from = (from - Days::new(1)).and_time(NaiveTime::MIN).and_utc();
@@ -157,11 +156,8 @@ async fn open_days(
         .map(|day| {
             use chrono::Datelike;
             let weekday = day.weekday().number_from_monday() as i16;
-            let today: Vec<Window> = windows
-                .iter()
-                .filter(|(w, ..)| *w == weekday)
-                .map(|&(_, start, end)| Window { start, end })
-                .collect();
+            let today: Vec<Window> =
+                windows.iter().filter(|(w, ..)| *w == weekday).map(|&(_, start, end)| Window { start, end }).collect();
             let slots = day_slots(day, &today, &rules);
             let text = |list: Vec<DateTime<chrono_tz::Tz>>| {
                 list.iter().map(|s| s.to_rfc3339_opts(SecondsFormat::Secs, false)).collect()
@@ -182,11 +178,7 @@ async fn ensure_open(
     let day = starts_at.with_timezone(&state.cfg.tz).date_naive();
     let wanted = local_time(&state.cfg, starts_at);
     let days = open_days(state, duration_min, mode, day, day, moving).await?;
-    if days.iter().any(|day| day.free.contains(&wanted)) {
-        Ok(())
-    } else {
-        Err(ApiError::slot_taken())
-    }
+    if days.iter().any(|day| day.free.contains(&wanted)) { Ok(()) } else { Err(ApiError::slot_taken()) }
 }
 
 #[derive(Deserialize)]

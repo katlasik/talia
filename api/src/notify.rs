@@ -24,8 +24,18 @@ const MAX_ATTEMPTS: i32 = 6;
 
 const WEEKDAYS: [&str; 7] = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
 const MONTHS: [&str; 12] = [
-    "stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
-    "lipca", "sierpnia", "września", "października", "listopada", "grudnia",
+    "stycznia",
+    "lutego",
+    "marca",
+    "kwietnia",
+    "maja",
+    "czerwca",
+    "lipca",
+    "sierpnia",
+    "września",
+    "października",
+    "listopada",
+    "grudnia",
 ];
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -36,14 +46,16 @@ async fn enqueue(
     (recipient, channel, kind): (&str, &str, &str),
     send_at: DateTime<Utc>,
 ) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO notifications (booking_id, recipient, channel, kind, send_at) VALUES ($1, $2, $3, $4, $5)")
-        .bind(booking)
-        .bind(recipient)
-        .bind(channel)
-        .bind(kind)
-        .bind(send_at)
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO notifications (booking_id, recipient, channel, kind, send_at) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(booking)
+    .bind(recipient)
+    .bind(channel)
+    .bind(kind)
+    .bind(send_at)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -137,12 +149,8 @@ impl Notifier {
 
     async fn send_sms(&self, to: &str, text: &str) -> Result<()> {
         let sms = self.cfg.sms.as_ref().context("SMS is not configured")?;
-        let mut form = vec![
-            ("to", to.trim_start_matches('+')),
-            ("message", text),
-            ("encoding", "utf-8"),
-            ("format", "json"),
-        ];
+        let mut form =
+            vec![("to", to.trim_start_matches('+')), ("message", text), ("encoding", "utf-8"), ("format", "json")];
         if let Some(sender) = &sms.sender {
             form.push(("from", sender));
         }
@@ -164,10 +172,8 @@ impl Notifier {
     }
 
     async fn deliver(&self, pool: &PgPool, due: &Due) -> Result<Outcome> {
-        let booking: Booking = sqlx::query_as("SELECT * FROM bookings WHERE id = $1")
-            .bind(due.booking_id)
-            .fetch_one(pool)
-            .await?;
+        let booking: Booking =
+            sqlx::query_as("SELECT * FROM bookings WHERE id = $1").bind(due.booking_id).fetch_one(pool).await?;
         if due.kind != "cancelled" && booking.status == "cancelled" {
             return Ok(Outcome::Skipped("visit cancelled"));
         }
@@ -279,8 +285,22 @@ fn sms_text(cfg: &Config, booking: &Booking) -> String {
 fn plain(text: &str) -> String {
     text.chars()
         .map(|c| match c {
-            'ą' => 'a', 'ć' => 'c', 'ę' => 'e', 'ł' => 'l', 'ń' => 'n', 'ó' => 'o', 'ś' => 's', 'ź' | 'ż' => 'z',
-            'Ą' => 'A', 'Ć' => 'C', 'Ę' => 'E', 'Ł' => 'L', 'Ń' => 'N', 'Ó' => 'O', 'Ś' => 'S', 'Ź' | 'Ż' => 'Z',
+            'ą' => 'a',
+            'ć' => 'c',
+            'ę' => 'e',
+            'ł' => 'l',
+            'ń' => 'n',
+            'ó' => 'o',
+            'ś' => 's',
+            'ź' | 'ż' => 'z',
+            'Ą' => 'A',
+            'Ć' => 'C',
+            'Ę' => 'E',
+            'Ł' => 'L',
+            'Ń' => 'N',
+            'Ó' => 'O',
+            'Ś' => 'S',
+            'Ź' | 'Ż' => 'Z',
             other => other,
         })
         .collect()
@@ -347,7 +367,8 @@ fn practice_mail(cfg: &Config, booking: &Booking, kind: &str) -> (String, String
         _ => "Nowa wizyta",
     };
     // The client's note stays in the panel, so it is not copied into a mailbox.
-    let note = if booking.client_note.is_empty() { "" } else { "\nKlient zostawił wiadomość, przeczytasz ją w panelu.\n" };
+    let note =
+        if booking.client_note.is_empty() { "" } else { "\nKlient zostawił wiadomość, przeczytasz ją w panelu.\n" };
     let body = format!(
         "{label}\n\n{}\n\nKlient: {}\nTelefon: {}\nE-mail: {}\n{note}\nPanel: {}/panel/\n",
         details(cfg, booking),

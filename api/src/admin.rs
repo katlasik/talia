@@ -91,20 +91,16 @@ pub async fn login(
 
 pub async fn logout(_: Admin, State(state): State<AppState>, headers: HeaderMap) -> ApiResult<impl IntoResponse> {
     if let Some(token) = session_token(&headers) {
-        sqlx::query("DELETE FROM admin_sessions WHERE token_hash = $1")
-            .bind(hash(token))
-            .execute(&state.pool)
-            .await?;
+        sqlx::query("DELETE FROM admin_sessions WHERE token_hash = $1").bind(hash(token)).execute(&state.pool).await?;
     }
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie(&state, "", 0))]))
 }
 
 pub async fn list_bookings(_: Admin, State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let bookings: Vec<Booking> = sqlx::query_as(
-        "SELECT * FROM bookings WHERE status = 'confirmed' AND ends_at > now() ORDER BY starts_at",
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let bookings: Vec<Booking> =
+        sqlx::query_as("SELECT * FROM bookings WHERE status = 'confirmed' AND ends_at > now() ORDER BY starts_at")
+            .fetch_all(&state.pool)
+            .await?;
     let failed: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT booking_id FROM notifications WHERE status = 'failed' AND recipient = 'client'",
     )
