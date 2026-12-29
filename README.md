@@ -88,6 +88,38 @@ API keeps the old value until then: the old password still works, and with a new
 Production is not set up yet. It needs its own project, `deploy/setup.sh`, and a workflow that calls `deploy.yml` with
 e-mail and SMS settings added.
 
+## The bot
+
+Claude works on issues and pull requests here as [@mnemozyne-bot](https://github.com/mnemozyne-bot), the account shared
+with the mnemozyne repository. How it is asked to work is in `AGENTS.md`.
+
+- Open an issue: it answers with questions and a plan. Mention it in a comment to answer, and tell it to implement when
+  you agree. Only the repository's owner can start it.
+- It opens a draft PR and marks it ready when done. A second Claude reviews every ready PR; the bot fixes what that
+  review or the checks find, up to 3 rounds.
+- Approve the bot's PR and it is updated, merged and deployed to test by itself. On your own PRs the bot's approval is
+  the one that counts, and you merge.
+- Work cut off by a usage limit is picked up again on a schedule. The label on the issue shows its state.
+
+| Workflow | Does |
+|---|---|
+| `bot.yml` | answers and implements, resumes interrupted work, resolves merge conflicts |
+| `ci.yml` | the checks, the review and the start of a fix |
+| `bot-pr-upkeep.yml` | updates the bot's PRs and merges approved ones |
+| `bot-cleanup.yml` | removes the state labels from closed issues and PRs |
+
+To set it up, once, with everything pushed to `main`:
+
+1. Invite the bot, then accept as the bot at https://github.com/katlasik/talia/invitations:
+   `gh api -X PUT repos/katlasik/talia/collaborators/mnemozyne-bot -f permission=push`
+2. As the bot, create a classic token (https://github.com/settings/tokens) with the scopes `repo` and `workflow`. A
+   fine-grained one can't reach repositories the bot doesn't own. Store it: `gh secret set BOT_TOKEN -R katlasik/talia`
+3. Run `claude setup-token` and store the result: `gh secret set CLAUDE_CODE_OAUTH_TOKEN -R katlasik/talia`
+4. Protect `main`: `gh api -X POST repos/katlasik/talia/rulesets --input .github/ruleset-main.json`
+5. Switch it on: `gh variable set BOT_USER -R katlasik/talia --body mnemozyne-bot`
+
+To switch it off, delete the variable `BOT_USER`. When a token expires, repeat step 2 or 3.
+
 ## Before going live
 
 - Replace the bracketed text, the sample prices and hours, and the gallery illustrations.

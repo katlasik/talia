@@ -1,0 +1,6 @@
+# Code owners: requested on PRs that touch these paths, and @mentioned by the bot when it needs a decision.
+/.claude/ @katlasik
+/.github/ @katlasik
+/deploy/ @katlasik
+/firebase.json @katlasik
+/firestore.rules @katlasik
