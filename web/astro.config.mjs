@@ -2,7 +2,6 @@ import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { defineConfig } from 'astro/config';
 
 export default defineConfig({
-  trailingSlash: 'always',
   // Keeps spaces between text and links that sit on separate lines.
   compressHTML: false,
   // The API's Content-Security-Policy allows no inline scripts.
