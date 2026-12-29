@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="800" viewBox="0 0 900 800">
   <rect width="900" height="800" fill="#dce8f0"/>
   <rect y="560" width="900" height="240" fill="#b8cbd9"/>
-  <rect x="70" y="560" width="760" height="30" fill="#16423a"/>
-  <path d="M130 590v210M770 590v210" stroke="#16423a" stroke-width="22"/>
-  <rect x="270" y="300" width="360" height="240" rx="14" fill="#1c2b28"/>
-  <rect x="286" y="316" width="328" height="208" fill="#7fa79c"/>
-  <circle cx="450" cy="400" r="38" fill="#ecf2f0"/>
-  <path d="M370 524q0-76 80-76t80 76z" fill="#ecf2f0"/>
-  <path d="M235 540h430l20 20H215z" fill="#4c5f5a"/>
+  <rect x="70" y="560" width="760" height="30" fill="#1d211e"/>
+  <path d="M130 590v210M770 590v210" stroke="#1d211e" stroke-width="22"/>
+  <rect x="270" y="300" width="360" height="240" rx="14" fill="#1d211e"/>
+  <rect x="286" y="316" width="328" height="208" fill="#c4917f"/>
+  <circle cx="450" cy="400" r="38" fill="#f8eeea"/>
+  <path d="M370 524q0-76 80-76t80 76z" fill="#f8eeea"/>
+  <path d="M235 540h430l20 20H215z" fill="#66564f"/>
   <path d="M700 496h56v52q0 12-12 12h-32q-12 0-12-12z" fill="#fff"/>
   <path d="M756 508h14q12 0 12 16t-12 16h-14" fill="none" stroke="#fff" stroke-width="8"/>
-  <path d="M112 548v-20q0-44 40-44t40 44v20" fill="none" stroke="#235a50" stroke-width="10"/>
-  <rect x="102" y="524" width="22" height="36" rx="9" fill="#235a50"/><rect x="180" y="524" width="22" height="36" rx="9" fill="#235a50"/>
-  <rect x="340" y="90" width="220" height="150" fill="#fff"/><path d="M356 224l60-74 44 46 34-30 50 58z" fill="#235a50"/><circle cx="510" cy="132" r="16" fill="#f4c84a"/>
+  <path d="M112 548v-20q0-44 40-44t40 44v20" fill="none" stroke="#8a4f3e" stroke-width="10"/>
+  <rect x="102" y="524" width="22" height="36" rx="9" fill="#8a4f3e"/><rect x="180" y="524" width="22" height="36" rx="9" fill="#8a4f3e"/>
+  <rect x="340" y="90" width="220" height="150" fill="#fff"/><path d="M356 224l60-74 44 46 34-30 50 58z" fill="#8a4f3e"/><circle cx="510" cy="132" r="16" fill="#f3d9c4"/>
 </svg>

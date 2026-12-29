@@ -26,7 +26,7 @@ services:
       PUBLIC_URL: http://localhost:8080
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-zmien-to-haslo}
       SMTP_URL: smtp://mailpit:1025
-      MAIL_FROM: Gabinet Talia <wizyty@example.com>
+      MAIL_FROM: ARCHE <wizyty@example.com>
       PRACTICE_EMAIL: kontakt@example.com
       SMSAPI_TOKEN: ${SMSAPI_TOKEN:-}
       SMSAPI_SENDER: ${SMSAPI_SENDER:-}

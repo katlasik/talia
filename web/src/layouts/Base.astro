@@ -4,9 +4,11 @@ import '@fontsource/alegreya-sans/latin-400.css';
 import '@fontsource/alegreya-sans/latin-ext-400.css';
 import '@fontsource/alegreya-sans/latin-700.css';
 import '@fontsource/alegreya-sans/latin-ext-700.css';
-import '@fontsource/alegreya-sans/latin-800.css';
+import '@fontsource/noto-serif/latin-500.css';
+import '@fontsource/noto-serif/latin-ext-500.css';
 import '../styles/global.css';
 import { getLocale } from '../paraglide/runtime.js';
+import Mark from './Mark.astro';
 import Text from './Text.astro';
 import site from '../../../content/site.json';
 
@@ -38,7 +40,7 @@ const current = (href: string) => (Astro.url.pathname === href ? 'page' : undefi
     <a class="skip" href="#tresc">{m['nav.skip']()}</a>
     <header class="site-header">
       <div class="wrap">
-        <a class="brand" href="/">{site.practice}</a>
+        <a class="brand" href="/"><Mark /><span><strong>{site.practice}</strong> <small>{site.tagline}</small></span></a>
         <nav aria-label={m['nav.label']()}>
           {nav.map(([href, label]) => <a href={href} aria-current={current(href)}>{label}</a>)}
           <a class="button primary" href="/rezerwacja/">{m['nav.book']()}</a>
